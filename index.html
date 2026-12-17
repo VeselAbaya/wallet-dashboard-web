@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <title>Личные финансы · Wallet</title>
+  <link rel="stylesheet" href="./app.css">
+  <script defer src="./vendor/sql-wasm-browser.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand"><div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div><span>Wallet</span></div>
+      <div class="top-actions">
+        <span class="source" id="source" role="status">Файл не выбран</span>
+        <button type="button" class="button source-button" id="source-open">Источник</button>
+        <button type="button" class="button primary" id="refresh" hidden>Обновить</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div id="issue" class="notice" role="status" hidden></div>
+    <section class="intro">
+      <div>
+        <h1>Личные финансы</h1>
+        <p id="as-of">Выбери источник данных</p>
+      </div>
+      <div class="month-control" id="month-control" hidden>
+        <label for="active-month">Месяц отчёта</label>
+        <select id="active-month"></select>
+      </div>
+    </section>
+    <section id="empty" class="panel empty">
+      <h2>Открыть бэкап Wallet</h2>
+      <p>Подключи Google Drive, чтобы взять свежий снимок, или выбери файл .wallet на устройстве.</p>
+      <div class="top-actions">
+        <button class="button primary" type="button" id="empty-setup">Подключить Google Drive</button>
+        <button class="button" type="button" id="empty-file">Выбрать файл</button>
+      </div>
+    </section>
+    <input id="backup-file" type="file" accept=".wallet,application/x-sqlite3,application/octet-stream" hidden>
+    <div id="dashboard" hidden>
+      <section class="metrics" aria-label="Итоги месяца">
+        <article class="metric">
+          <h2><i class="swatch income"></i>Доходы</h2>
+          <strong id="income"></strong><p id="income-note"></p>
+        </article>
+        <article class="metric">
+          <h2><i class="swatch expense"></i>Расходы</h2>
+          <strong id="expense"></strong><p id="expense-note"></p>
+        </article>
+        <article class="metric saving">
+          <h2><i class="swatch savings"></i>Норма сбережений</h2>
+          <strong id="rate"></strong><p id="rate-note"></p>
+        </article>
+      </section>
+      <div class="layout">
+        <section class="panel trends">
+          <div class="section-head">
+            <div><h2>Динамика по месяцам</h2><p id="trend-range"></p></div>
+            <div class="segments" role="group" aria-label="Период графика">
+              <button type="button" data-range="6" aria-pressed="false">6 мес.</button>
+              <button type="button" data-range="12" aria-pressed="true">12 мес.</button>
+              <button type="button" data-range="all" aria-pressed="false">Всё</button>
+            </div>
+          </div>
+          <div class="legend"><span><i class="swatch income"></i>Доходы</span><span><i class="swatch expense"></i>Расходы</span></div>
+          <canvas id="amount-chart" aria-label="График доходов и расходов" role="img"></canvas>
+          <div class="legend rate-legend"><span><i class="swatch savings"></i>Норма сбережений</span></div>
+          <canvas id="rate-chart" aria-label="График нормы сбережений" role="img"></canvas>
+          <p class="chart-note" id="chart-note"></p>
+          <details class="month-details">
+            <summary>Помесячная таблица</summary>
+            <table>
+              <thead><tr><th scope="col">Месяц</th><th scope="col">Доходы</th><th scope="col">Расходы</th><th scope="col">Сбережения</th><th scope="col">Доля</th></tr></thead>
+              <tbody id="table"></tbody>
+            </table>
+          </details>
+        </section>
+        <section class="panel breakdown">
+          <div class="section-head"><div><h2>Куда ушли деньги</h2><p id="spending-period"></p></div></div>
+          <div id="categories" class="breakdown-list"></div>
+          <button type="button" class="button plain" id="more-categories" hidden>Все категории</button>
+        </section>
+        <section class="panel breakdown">
+          <div class="section-head"><div><h2>Сберегательные счета</h2><p>Поступления по выбранным счетам</p></div></div>
+          <div id="savings" class="breakdown-list"></div>
+        </section>
+      </div>
+      <footer>Суммы в рублях по курсу <a href="https://www.cbr.ru/currency_base/daily/" target="_blank" rel="noreferrer">Банка России</a> на дату операции. Норма сбережений — доля дохода, зачисленная на «Подушку» и оба счёта «Инвестиции».</footer>
+    </div>
+  </main>
+
+  <dialog id="source-dialog">
+    <form id="source-form">
+      <div class="section-head"><h2>Источник данных</h2><button class="button plain" id="source-close" type="button" aria-label="Закрыть">×</button></div>
+      <p id="source-summary"></p>
+      <button class="button" type="button" id="dialog-file">Выбрать файл .wallet</button>
+      <hr>
+      <h3>Google Drive</h3>
+      <p>Нужен идентификатор веб-клиента Google OAuth. Сайт запрашивает доступ на чтение, чтобы находить новые файлы в папке Wallet-Backups.</p>
+      <label for="google-client">Google OAuth Client ID</label>
+      <input id="google-client" type="text" spellcheck="false" autocomplete="off" placeholder="…apps.googleusercontent.com" required>
+      <label for="google-folder">Ссылка на папку Google Drive</label>
+      <input id="google-folder" type="text" spellcheck="false" autocomplete="off" placeholder="По умолчанию Wallet-Backups в «Моём диске»">
+      <p id="source-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <a href="./README.md" target="_blank" rel="noreferrer">Настройка Google OAuth</a>
+        <button type="submit" class="button primary">Подключить</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

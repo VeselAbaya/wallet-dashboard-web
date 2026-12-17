@@ -1,0 +1,418 @@
+import {analyze, maxBackupBytes} from "./analytics.mjs";
+import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs";
+
+const byId = id => document.getElementById(id);
+const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 0 });
+const percent = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+const shortNumber = new Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 });
+const monthLong = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
+const monthShort = new Intl.DateTimeFormat("ru-RU", { month: "short", timeZone: "UTC" });
+const snapshotDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "long", timeZone: "Europe/Moscow" });
+const colors = { ink: "#1b2b26", muted: "#587067", grid: "#e5ebe5", selected: "#edf5ee",
+  income: "#328368", expense: "#be6249", savings: "#536cb1" };
+const state = {data: null, current: "", range: 12, allCategories: false, busy: false, access: null, driveVersion: ""};
+const settingsKey = "wallet-dashboard:drive-v1";
+let settings = {};
+let googleScript;
+let engine;
+let archivedRates;
+let lastCheck = 0;
+try { settings = JSON.parse(localStorage.getItem(settingsKey)) || {}; }
+catch (error) { if (!(error instanceof Error)) throw error; }
+const canvases = [byId("amount-chart"), byId("rate-chart")];
+const monthDate = key => new Date(key + "-01T00:00:00Z");
+const monthName = key => monthLong.format(monthDate(key)).replace(" г.", "");
+const rateText = rate => rate === null ? "—" : percent.format(rate) + "%";
+
+function setText(id, value) { byId(id).textContent = value; }
+
+function element(tag, value, className) {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+
+function sourceStatus() {
+  const {source} = state.data;
+  setText("source", source.kind === "drive" ? "Google Drive" : "Файл Wallet");
+  byId("source").dataset.source = source.kind;
+  setText("as-of", "Операции по " + snapshotDate.format(new Date(source.asOf)));
+  byId("refresh").hidden = source.kind !== "drive";
+  showIssue("");
+}
+
+function setupGoogle() {
+  if (googleScript) return;
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.addEventListener("error", () => { googleScript = null; script.remove(); });
+  googleScript = script;
+  document.head.append(script);
+}
+
+async function browserAnalysis(bytes, source) {
+  engine ??= window.initSqlJs({locateFile: filename => new URL("./vendor/" + filename, import.meta.url).href});
+  archivedRates ??= fetch(new URL("./rates.json", import.meta.url)).then(response => response.ok ? response.json() : {});
+  const [sqlite, archive] = await Promise.all([engine, archivedRates]);
+  return analyze(sqlite, bytes, source, archive);
+}
+
+async function busy(task) {
+  if (state.busy) return;
+  state.busy = true;
+  byId("refresh").disabled = true;
+  byId("empty-file").disabled = true;
+  byId("empty-setup").disabled = true;
+  try { await task(); }
+  catch (error) { showIssue(error.message || "Не удалось открыть бэкап."); }
+  finally {
+    state.busy = false;
+    byId("refresh").disabled = false;
+    byId("empty-file").disabled = false;
+    byId("empty-setup").disabled = false;
+  }
+}
+
+async function refresh() {
+  if (!state.access || state.access.expiresAt <= Date.now()) {
+    openSource();
+    setSourceError("Подключи Google Drive, чтобы обновить бэкап.");
+    return;
+  }
+  await busy(async () => {
+    lastCheck = Date.now();
+    const signal = AbortSignal.timeout(25000);
+    try {
+      const file = await newestBackup(state.access.value, settings.folder || "", signal);
+      const version = file.id + ":" + file.modifiedTime;
+      if (state.driveVersion === version && state.data?.source.kind === "drive") {
+        showIssue("");
+        return;
+      }
+      const bytes = await downloadBackup(state.access.value, file.id, signal);
+      const previous = state.current === state.data?.months.at(-1)?.key ? "" : state.current;
+      const data = await browserAnalysis(bytes, {...file, kind: "drive"});
+      state.driveVersion = version;
+      applyData(data, previous);
+    } catch (error) {
+      if (error.status === 401) state.access = null;
+      throw error;
+    }
+  });
+}
+
+async function openFile(file) {
+  if (!file) return;
+  await busy(async () => {
+    if (file.size > maxBackupBytes) throw new Error("Выбери бэкап Wallet размером до 32 МБ.");
+    const input = {name: file.name, modifiedTime: file.lastModified, kind: "local"};
+    const result = await browserAnalysis(await file.arrayBuffer(), input);
+    applyData(result);
+  });
+}
+
+function showIssue(message) {
+  setText("issue", message || "");
+  byId("issue").hidden = !message;
+}
+
+function applyData(data, preferred = "") {
+  state.data = data;
+  sourceStatus();
+  const isEmpty = !data.months.length;
+  byId("empty").hidden = !isEmpty;
+  byId("dashboard").hidden = isEmpty;
+  byId("month-control").hidden = isEmpty;
+  if (isEmpty) return;
+  const select = byId("active-month");
+  select.replaceChildren(...data.months.slice().reverse().map(month => {
+    const option = element("option", monthLabel(month));
+    option.value = month.key;
+    return option;
+  }));
+  state.current = data.months.some(month => month.key === preferred) ? preferred : data.months.at(-1).key;
+  select.value = state.current;
+  state.allCategories = false;
+  renderMonth();
+}
+
+function monthLabel(month) {
+  return monthName(month.key) + (month.partial ? " · по " + month.asOfDay + "-е" : "");
+}
+
+function currentMonth() {
+  return state.data?.months.find(month => month.key === state.current);
+}
+
+function visibleMonths() {
+  const months = state.data?.months || [];
+  if (state.range === "all" || !months.length) return months;
+  const selected = months.findIndex(month => month.key === state.current);
+  const latestStart = Math.max(0, months.length - state.range);
+  if (selected >= latestStart) return months.slice(latestStart);
+  const end = Math.max(state.range, selected + 1);
+  return months.slice(end - state.range, end);
+}
+
+function deltaNote(month, field) {
+  const previous = month.comparison;
+  if (!previous || previous[field] === 0 || previous.missingFx || month.missingFx) return "За выбранный месяц";
+  const delta = 100 * (month[field] / previous[field] - 1);
+  const number = (delta > 0 ? "+" : delta < 0 ? "−" : "") + percent.format(Math.abs(delta)) + "%";
+  const period = previous.days ? " к первым " + previous.days + " дн. прошлого месяца" : " к прошлому месяцу";
+  return number + period;
+}
+
+function renderMonth() {
+  const m = currentMonth();
+  if (!m) return;
+  setText("income", money.format(m.income));
+  setText("expense", money.format(m.expense));
+  setText("rate", rateText(m.rate));
+  setText("income-note", deltaNote(m, "income"));
+  setText("expense-note", deltaNote(m, "expense"));
+  setText("rate-note", money.format(m.saved) + " на сберегательные счета");
+  setText("spending-period", monthLabel(m));
+  renderLists(m);
+  renderTrend();
+}
+
+function selectMonth(key) {
+  if (key === state.current || !state.data?.months.some(month => month.key === key)) return;
+  state.current = key;
+  state.allCategories = false;
+  byId("active-month").value = key;
+  renderMonth();
+}
+
+function breakdownRow(name, amount, max) {
+  const line = element("div", undefined, "row-line");
+  line.append(element("span", name), element("strong", money.format(amount)));
+  const progress = element("progress");
+  progress.max = Math.max(1, max);
+  progress.value = amount;
+  progress.setAttribute("aria-label", name);
+  const row = element("div", undefined, "breakdown-row");
+  row.append(line, progress);
+  return row;
+}
+
+function renderLists(month) {
+  const categories = month.categories.filter(item => item.amount > 0);
+  const show = state.allCategories ? categories : categories.slice(0, 5);
+  const list = byId("categories");
+  list.replaceChildren(...show.map(item => breakdownRow(item.name, item.amount, categories[0].amount)));
+  if (!show.length) list.append(element("p", "Расходов за этот месяц нет.", "quiet"));
+  byId("more-categories").hidden = categories.length <= 5;
+  setText("more-categories", state.allCategories ? "Показать меньше" : "Все категории");
+  byId("more-categories").setAttribute("aria-expanded", String(state.allCategories));
+  byId("savings").replaceChildren(...Object.entries(month.savings).map(([name, value]) => breakdownRow(name, value, month.saved)));
+}
+
+function renderTrend() {
+  const rows = visibleMonths();
+  if (!rows.length) return;
+  setText("trend-range", monthName(rows[0].key) + " — " + monthName(rows.at(-1).key));
+  const pending = rows.filter(month => month.partial);
+  const missing = rows.reduce((total, month) => total + month.missingFx, 0);
+  const details = [];
+  if (pending.length) details.push("Последний месяц учтён по " + pending[0].asOfDay + "-е число.");
+  if (missing) details.push("Операции без доступного курса: " + missing + ". Для таких месяцев суммы могут быть неполными.");
+  setText("chart-note", details.join(" "));
+  byId("table").replaceChildren(...rows.slice().reverse().map(month => {
+    const tr = element("tr", undefined, month.key === state.current ? "selected" : "");
+    const monthCell = element("th");
+    monthCell.scope = "row";
+    const button = element("button", monthLabel(month), "table-month");
+    button.type = "button";
+    button.addEventListener("click", () => selectMonth(month.key));
+    monthCell.append(button);
+    tr.append(monthCell);
+    for (const value of [money.format(month.income), money.format(month.expense), money.format(month.saved), rateText(month.rate)]) {
+      tr.append(element("td", value));
+    }
+    return tr;
+  }));
+  drawCharts();
+}
+
+function canvasFrame(canvas) {
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height) return null;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  ctx.font = "12px -apple-system, system-ui, sans-serif";
+  return { ctx, width, height };
+}
+
+function roundedScale(maximum, units) {
+  const raw = maximum / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(raw || 1));
+  const coefficient = [1, 2, 2.5, 5, 10].find(candidate => candidate * magnitude >= raw);
+  const step = Math.max(units, coefficient * magnitude);
+  return { step, top: Math.max(step * 2, step * Math.ceil(maximum / step)) };
+}
+
+function drawChart(canvas, rows, mode) {
+  const frame = canvasFrame(canvas);
+  if (!frame) return;
+  const { ctx, width, height } = frame;
+  const isRate = mode === "rate";
+  const left = 47;
+  const right = 10;
+  const top = 14;
+  const bottom = height - (isRate ? 25 : 8);
+  const stride = (width - left - right) / rows.length;
+  const maximum = Math.max(...rows.map(row => isRate ? row.rate || 0 : Math.max(row.income, row.expense)));
+  const scale = isRate ? { step: maximum > 50 ? 25 : 10, top: maximum > 50 ? 100 : 50 } : roundedScale(maximum, 1);
+  const x = index => left + stride * (index + 0.5);
+  const y = number => bottom - ((bottom - top) * number / scale.top);
+  const active = rows.findIndex(row => row.key === state.current);
+  if (active >= 0) {
+    ctx.fillStyle = colors.selected;
+    ctx.fillRect(x(active) - stride / 2, top, stride, bottom - top);
+  }
+
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (let tick = 0; tick <= scale.top + scale.step * 0.001; tick += scale.step) {
+    const line = y(tick);
+    ctx.strokeStyle = colors.grid;
+    ctx.beginPath(); ctx.moveTo(left, line); ctx.lineTo(width - right, line); ctx.stroke();
+    ctx.fillStyle = colors.muted;
+    ctx.fillText(isRate ? tick + "%" : shortNumber.format(tick), left - 6, line);
+  }
+
+  if (isRate) {
+    ctx.strokeStyle = colors.savings;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let connected = false;
+    rows.forEach((row, i) => {
+      if (row.rate === null) { connected = false; return; }
+      if (connected) ctx.lineTo(x(i), y(row.rate)); else ctx.moveTo(x(i), y(row.rate));
+      connected = true;
+    });
+    ctx.stroke();
+    rows.forEach((row, i) => {
+      if (row.rate === null || (rows.length > 30 && active !== i && !row.partial)) return;
+      ctx.fillStyle = row.partial ? "#fff" : colors.savings;
+      ctx.beginPath(); ctx.arc(x(i), y(row.rate), i === active ? 4.7 : 3.2, 0, Math.PI * 2); ctx.fill();
+      if (row.partial) ctx.stroke();
+    });
+    ctx.textAlign = "center";
+    ctx.fillStyle = colors.muted;
+    const labelEvery = Math.max(1, Math.ceil(37 / stride));
+    rows.forEach((row, i) => {
+      if ((rows.length - 1 - i) % labelEvery !== 0) return;
+      const label = rows.length > 24 ? row.key.slice(2).replace("-", "/") : monthShort.format(monthDate(row.key)).replace(".", "");
+      ctx.fillText(label, x(i), bottom + 15);
+    });
+  } else {
+    const bar = Math.max(1, Math.min(20, stride * 0.32));
+    rows.forEach((row, i) => {
+      ctx.globalAlpha = row.partial ? 0.57 : 1;
+      ctx.fillStyle = colors.income;
+      ctx.fillRect(x(i) - bar - 1, y(row.income), bar, bottom - y(row.income));
+      ctx.fillStyle = colors.expense;
+      ctx.fillRect(x(i) + 1, y(row.expense), bar, bottom - y(row.expense));
+    });
+    ctx.globalAlpha = 1;
+  }
+  canvas.chartArea = { left, stride, rows };
+}
+
+function drawCharts() {
+  const rows = visibleMonths();
+  if (!rows.length) return;
+  drawChart(canvases[0], rows, "amount");
+  drawChart(canvases[1], rows, "rate");
+}
+
+function setSourceError(value) {
+  setText("source-error", value);
+  byId("source-error").hidden = !value;
+}
+
+function openSource() {
+  setupGoogle();
+  const source = state.data?.source;
+  setText("source-summary", source?.file ? "Открыт файл " + source.file : "Бэкап пока не выбран.");
+  byId("google-client").value = settings.client || "";
+  byId("google-folder").value = settings.folder || "";
+  setSourceError("");
+  if (!byId("source-dialog").open) byId("source-dialog").showModal();
+}
+
+function pickFile() {
+  if (byId("source-dialog").open) byId("source-dialog").close();
+  byId("backup-file").click();
+}
+
+byId("refresh").addEventListener("click", refresh);
+byId("source-open").addEventListener("click", openSource);
+byId("empty-setup").addEventListener("click", () => settings.client && state.access ? refresh() : openSource());
+byId("empty-file").addEventListener("click", pickFile);
+byId("dialog-file").addEventListener("click", pickFile);
+byId("backup-file").addEventListener("change", event => {
+  openFile(event.target.files[0]);
+  event.target.value = "";
+});
+byId("source-close").addEventListener("click", () => byId("source-dialog").close());
+byId("active-month").addEventListener("change", event => selectMonth(event.target.value));
+byId("more-categories").addEventListener("click", () => {
+  state.allCategories = !state.allCategories;
+  renderLists(currentMonth());
+});
+byId("source-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const submit = event.submitter;
+  submit.disabled = true;
+  setSourceError("");
+  try {
+    const client = byId("google-client").value.trim();
+    if (!/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) {
+      throw new Error("Вставь идентификатор веб-клиента Google, который заканчивается на apps.googleusercontent.com.");
+    }
+    const folder = folderId(byId("google-folder").value);
+    const access = await googleToken(client);
+    settings = {client, folder};
+    try { localStorage.setItem(settingsKey, JSON.stringify(settings)); }
+    catch (error) { if (!(error instanceof Error)) throw error; }
+    state.access = access;
+    state.driveVersion = "";
+    byId("source-dialog").close();
+    await refresh();
+  } catch (error) {
+    setSourceError(error.message);
+  } finally {
+    submit.disabled = false;
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.data?.source.kind === "drive" && state.access?.expiresAt > Date.now()
+      && Date.now() - lastCheck > 60000) refresh();
+});
+for (const button of document.querySelectorAll("[data-range]")) {
+  button.addEventListener("click", () => {
+    state.range = button.dataset.range === "all" ? "all" : Number(button.dataset.range);
+    for (const choice of document.querySelectorAll("[data-range]")) choice.setAttribute("aria-pressed", String(choice === button));
+    renderTrend();
+  });
+}
+for (const canvas of canvases) {
+  canvas.addEventListener("click", event => {
+    if (!canvas.chartArea) return;
+    const { left, stride, rows } = canvas.chartArea;
+    const x = event.clientX - canvas.getBoundingClientRect().left;
+    const row = rows[Math.floor((x - left) / stride)];
+    if (row) selectMonth(row.key);
+  });
+}
+new ResizeObserver(drawCharts).observe(byId("amount-chart"));
+if (settings.client) setupGoogle();
