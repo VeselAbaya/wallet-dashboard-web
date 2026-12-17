@@ -12,12 +12,13 @@ const colors = { ink: "#1b2b26", muted: "#587067", grid: "#e5ebe5", selected: "#
   income: "#328368", expense: "#be6249", savings: "#536cb1" };
 const state = {data: null, current: "", range: 12, allCategories: false, busy: false, access: null, driveVersion: ""};
 const settingsKey = "wallet-dashboard:drive-v1";
-let settings = {};
+const defaults = {client: "678081678412-igp9u2ql1ndm2fq3iec274j461tfbh0d.apps.googleusercontent.com", folder: ""};
+let settings = defaults;
 let googleScript;
 let engine;
 let archivedRates;
 let lastCheck = 0;
-try { settings = JSON.parse(localStorage.getItem(settingsKey)) || {}; }
+try { settings = {...defaults, ...JSON.parse(localStorage.getItem(settingsKey))}; }
 catch (error) { if (!(error instanceof Error)) throw error; }
 const canvases = [byId("amount-chart"), byId("rate-chart")];
 const monthDate = key => new Date(key + "-01T00:00:00Z");
@@ -356,7 +357,25 @@ function pickFile() {
 
 byId("refresh").addEventListener("click", refresh);
 byId("source-open").addEventListener("click", openSource);
-byId("empty-setup").addEventListener("click", () => settings.client && state.access ? refresh() : openSource());
+byId("empty-setup").addEventListener("click", async () => {
+  if (state.access?.expiresAt > Date.now()) {
+    await refresh();
+    return;
+  }
+  if (!settings.client || !window.google?.accounts?.oauth2) {
+    openSource();
+    return;
+  }
+  const button = byId("empty-setup");
+  button.disabled = true;
+  try {
+    await connectDrive(settings.client, settings.folder);
+  } catch (error) {
+    showIssue(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 byId("empty-file").addEventListener("click", pickFile);
 byId("dialog-file").addEventListener("click", pickFile);
 byId("backup-file").addEventListener("change", event => {
@@ -369,6 +388,17 @@ byId("more-categories").addEventListener("click", () => {
   state.allCategories = !state.allCategories;
   renderLists(currentMonth());
 });
+async function connectDrive(client, folder) {
+  const access = await googleToken(client);
+  settings = {client, folder};
+  try { localStorage.setItem(settingsKey, JSON.stringify(settings)); }
+  catch (error) { if (!(error instanceof Error)) throw error; }
+  state.access = access;
+  state.driveVersion = "";
+  byId("source-dialog").close();
+  await refresh();
+}
+
 byId("source-form").addEventListener("submit", async event => {
   event.preventDefault();
   const submit = event.submitter;
@@ -379,15 +409,7 @@ byId("source-form").addEventListener("submit", async event => {
     if (!/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(client)) {
       throw new Error("Вставь идентификатор веб-клиента Google, который заканчивается на apps.googleusercontent.com.");
     }
-    const folder = folderId(byId("google-folder").value);
-    const access = await googleToken(client);
-    settings = {client, folder};
-    try { localStorage.setItem(settingsKey, JSON.stringify(settings)); }
-    catch (error) { if (!(error instanceof Error)) throw error; }
-    state.access = access;
-    state.driveVersion = "";
-    byId("source-dialog").close();
-    await refresh();
+    await connectDrive(client, folderId(byId("google-folder").value));
   } catch (error) {
     setSourceError(error.message);
   } finally {
