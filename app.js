@@ -1,5 +1,5 @@
 import {analyze, maxBackupBytes} from "./analytics.mjs";
-import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs?v=drive-resume";
+import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs?v=drive-resume-2";
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 0 });
@@ -428,8 +428,13 @@ async function resumeDrive() {
     await setupGoogle();
     await connectDrive(settings.client, settings.folder, {silent: true});
     if (!state.data) setText("as-of", "Выбери источник данных");
-  } catch {
-    setText("as-of", "Подтверди вход в Google Drive, чтобы загрузить свежий бэкап");
+  } catch (error) {
+    if (error.code === "popup_failed_to_open") {
+      setText("as-of", "Браузер заблокировал автоматический вход");
+      showIssue("Разреши всплывающие окна для этого сайта или нажми «Подключить Google Drive».");
+    } else {
+      setText("as-of", "Подтверди вход в Google Drive, чтобы загрузить свежий бэкап");
+    }
   } finally {
     for (const control of controls) control.disabled = false;
   }

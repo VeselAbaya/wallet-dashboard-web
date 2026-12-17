@@ -26,9 +26,11 @@ export function googleToken(clientId, {silent = false} = {}) {
       return;
     }
     let timer;
-    const fail = message => {
+    const fail = (message, code) => {
       clearTimeout(timer);
-      reject(new Error(message));
+      const error = new Error(message);
+      error.code = code;
+      reject(error);
     };
     const tokenClient = oauth.initTokenClient({
       client_id: clientId,
@@ -45,7 +47,7 @@ export function googleToken(clientId, {silent = false} = {}) {
       error_callback(error) {
         fail(error.type === "popup_failed_to_open"
           ? "Браузер заблокировал окно входа. Разреши всплывающее окно для этой страницы."
-          : "Вход в Google Drive прерван.");
+          : "Вход в Google Drive прерван.", error.type);
       },
     });
     if (silent) timer = setTimeout(() => fail("Google просит подтвердить вход."), 7000);
