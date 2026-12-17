@@ -18,31 +18,42 @@ export function folderId(value) {
   throw new Error("Укажи ссылку на папку Google Drive или её ID.");
 }
 
-export function googleToken(clientId) {
+export function googleToken(clientId, {silent = false} = {}) {
   return new Promise((resolve, reject) => {
     const oauth = window.google?.accounts?.oauth2;
     if (!oauth) {
       reject(new Error("Google пока не загрузился. Повтори вход через несколько секунд."));
       return;
     }
+    let timer;
+    const fail = message => {
+      clearTimeout(timer);
+      reject(new Error(message));
+    };
     const tokenClient = oauth.initTokenClient({
       client_id: clientId,
       scope,
       include_granted_scopes: false,
       callback(response) {
         if (response.error || !response.access_token || !oauth.hasGrantedAllScopes(response, scope)) {
-          reject(new Error("Google не выдал разрешение на чтение файлов. Проверь настройки OAuth и повтори вход."));
+          fail("Google не выдал разрешение на чтение файлов. Проверь настройки OAuth и повтори вход.");
           return;
         }
+        clearTimeout(timer);
         resolve({value: response.access_token, expiresAt: Date.now() + Math.max(0, +response.expires_in - 15) * 1000});
       },
       error_callback(error) {
-        reject(new Error(error.type === "popup_failed_to_open"
+        fail(error.type === "popup_failed_to_open"
           ? "Браузер заблокировал окно входа. Разреши всплывающее окно для этой страницы."
-          : "Вход в Google Drive прерван."));
+          : "Вход в Google Drive прерван.");
       },
     });
-    tokenClient.requestAccessToken({prompt: ""});
+    if (silent) timer = setTimeout(() => fail("Google просит подтвердить вход."), 7000);
+    try {
+      tokenClient.requestAccessToken({prompt: silent ? "none" : ""});
+    } catch (error) {
+      fail(error.message);
+    }
   });
 }
 

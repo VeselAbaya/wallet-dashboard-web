@@ -1,5 +1,5 @@
 import {analyze, maxBackupBytes} from "./analytics.mjs";
-import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs";
+import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs?v=drive-resume";
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 0 });
@@ -14,11 +14,16 @@ const state = {data: null, current: "", range: 12, allCategories: false, busy: f
 const settingsKey = "wallet-dashboard:drive-v1";
 const defaults = {client: "678081678412-igp9u2ql1ndm2fq3iec274j461tfbh0d.apps.googleusercontent.com", folder: ""};
 let settings = defaults;
-let googleScript;
+let previouslyConnected = false;
+let googleReady;
 let engine;
 let archivedRates;
 let lastCheck = 0;
-try { settings = {...defaults, ...JSON.parse(localStorage.getItem(settingsKey))}; }
+try {
+  const saved = JSON.parse(localStorage.getItem(settingsKey));
+  settings = {...defaults, ...saved};
+  previouslyConnected = Boolean(saved?.client);
+}
 catch (error) { if (!(error instanceof Error)) throw error; }
 const canvases = [byId("amount-chart"), byId("rate-chart")];
 const monthDate = key => new Date(key + "-01T00:00:00Z");
@@ -44,13 +49,29 @@ function sourceStatus() {
 }
 
 function setupGoogle() {
-  if (googleScript) return;
-  const script = document.createElement("script");
-  script.src = "https://accounts.google.com/gsi/client";
-  script.async = true;
-  script.addEventListener("error", () => { googleScript = null; script.remove(); });
-  googleScript = script;
-  document.head.append(script);
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  googleReady ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    const timer = setTimeout(() => finish(new Error("Google пока не загрузился.")), 8000);
+    function finish(error) {
+      clearTimeout(timer);
+      if (error) {
+        script.remove();
+        reject(error);
+      } else {
+        resolve();
+      }
+    }
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.addEventListener("load", () => finish(), {once: true});
+    script.addEventListener("error", () => finish(new Error("Не удалось загрузить вход Google.")), {once: true});
+    document.head.append(script);
+  }).catch(error => {
+    googleReady = null;
+    throw error;
+  });
+  return googleReady;
 }
 
 async function browserAnalysis(bytes, source) {
@@ -341,7 +362,7 @@ function setSourceError(value) {
 }
 
 function openSource() {
-  setupGoogle();
+  setupGoogle().catch(() => {});
   const source = state.data?.source;
   setText("source-summary", source?.file ? "Открыт файл " + source.file : "Бэкап пока не выбран.");
   byId("google-client").value = settings.client || "";
@@ -388,8 +409,8 @@ byId("more-categories").addEventListener("click", () => {
   state.allCategories = !state.allCategories;
   renderLists(currentMonth());
 });
-async function connectDrive(client, folder) {
-  const access = await googleToken(client);
+async function connectDrive(client, folder, options) {
+  const access = await googleToken(client, options);
   settings = {client, folder};
   try { localStorage.setItem(settingsKey, JSON.stringify(settings)); }
   catch (error) { if (!(error instanceof Error)) throw error; }
@@ -397,6 +418,21 @@ async function connectDrive(client, folder) {
   state.driveVersion = "";
   byId("source-dialog").close();
   await refresh();
+}
+
+async function resumeDrive() {
+  const controls = ["empty-setup", "empty-file", "source-open"].map(byId);
+  setText("as-of", "Проверяю свежий бэкап в Google Drive…");
+  for (const control of controls) control.disabled = true;
+  try {
+    await setupGoogle();
+    await connectDrive(settings.client, settings.folder, {silent: true});
+    if (!state.data) setText("as-of", "Выбери источник данных");
+  } catch {
+    setText("as-of", "Подтверди вход в Google Drive, чтобы загрузить свежий бэкап");
+  } finally {
+    for (const control of controls) control.disabled = false;
+  }
 }
 
 byId("source-form").addEventListener("submit", async event => {
@@ -437,4 +473,5 @@ for (const canvas of canvases) {
   });
 }
 new ResizeObserver(drawCharts).observe(byId("amount-chart"));
-if (settings.client) setupGoogle();
+if (previouslyConnected) resumeDrive();
+else if (settings.client) setupGoogle().catch(() => {});
