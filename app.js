@@ -1,8 +1,11 @@
-import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=accounts-picker";
+import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=net-income";
 import {downloadBackup, folderId, googleToken, listBackups} from "./drive.mjs?v=backup-picker";
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 0 });
+const netMoney = new Intl.NumberFormat("ru-RU", {
+  style: "currency", currency: "RUB", minimumFractionDigits: 0, maximumFractionDigits: 2, signDisplay: "exceptZero",
+});
 const percent = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
 const shortNumber = new Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 });
 const monthLong = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -42,7 +45,7 @@ try {
   const saved = JSON.parse(localStorage.getItem(savingsKey));
   if (Array.isArray(saved)) preferredSavings = new Set(saved.filter(id => typeof id === "string"));
 } catch (error) { if (!(error instanceof Error)) throw error; }
-const canvases = [byId("amount-chart"), byId("rate-chart")];
+const charts = Object.entries({amount: byId("amount-chart"), net: byId("net-chart"), rate: byId("rate-chart")});
 const monthDate = key => new Date(key + "-01T00:00:00Z");
 const monthName = key => monthLong.format(monthDate(key)).replace(" г.", "");
 const rateText = rate => rate === null ? "—" : percent.format(rate) + "%";
@@ -354,10 +357,10 @@ function renderTrend() {
     button.type = "button";
     button.addEventListener("click", () => selectMonth(month.key));
     monthCell.append(button);
-    tr.append(monthCell);
-    for (const value of [money.format(month.income), money.format(month.expense), money.format(month.saved), rateText(month.rate)]) {
-      tr.append(element("td", value));
-    }
+    const netCell = element("td", netMoney.format(month.net), "net-value");
+    netCell.dataset.sign = Math.sign(month.net);
+    tr.append(monthCell, element("td", money.format(month.income)), element("td", money.format(month.expense)),
+      netCell, element("td", money.format(month.saved)), element("td", rateText(month.rate)));
     return tr;
   }));
   drawCharts();
@@ -375,12 +378,25 @@ function canvasFrame(canvas) {
   return { ctx, width, height };
 }
 
-function roundedScale(maximum, units) {
-  const raw = maximum / 4;
+function roundedScale(maximum, minimum = 0) {
+  const raw = (maximum - minimum) / 4;
   const magnitude = 10 ** Math.floor(Math.log10(raw || 1));
   const coefficient = [1, 2, 2.5, 5, 10].find(candidate => candidate * magnitude >= raw);
-  const step = Math.max(units, coefficient * magnitude);
-  return { step, top: Math.max(step * 2, step * Math.ceil(maximum / step)) };
+  const step = Math.max(1, coefficient * magnitude);
+  const bottom = step * Math.floor(minimum / step);
+  return {step, bottom, top: Math.max(bottom + step * 2, step * Math.ceil(maximum / step))};
+}
+
+function chartScale(rows, mode) {
+  if (mode === "rate") {
+    const upperHalf = rows.some(row => row.rate > 50);
+    return {step: upperHalf ? 25 : 10, bottom: 0, top: upperHalf ? 100 : 50};
+  }
+  if (mode === "net") {
+    const values = rows.map(row => row.net);
+    return roundedScale(Math.max(0, ...values), Math.min(0, ...values));
+  }
+  return roundedScale(Math.max(...rows.map(row => Math.max(row.income, row.expense))));
 }
 
 function drawChart(canvas, rows, mode) {
@@ -388,15 +404,14 @@ function drawChart(canvas, rows, mode) {
   if (!frame) return;
   const { ctx, width, height } = frame;
   const isRate = mode === "rate";
-  const left = 47;
+  const left = 65;
   const right = 10;
   const top = 14;
-  const bottom = height - (isRate ? 25 : 8);
+  const bottom = height - (mode === "amount" ? 8 : 25);
   const stride = (width - left - right) / rows.length;
-  const maximum = Math.max(...rows.map(row => isRate ? row.rate || 0 : Math.max(row.income, row.expense)));
-  const scale = isRate ? { step: maximum > 50 ? 25 : 10, top: maximum > 50 ? 100 : 50 } : roundedScale(maximum, 1);
+  const scale = chartScale(rows, mode);
   const x = index => left + stride * (index + 0.5);
-  const y = number => bottom - ((bottom - top) * number / scale.top);
+  const y = number => bottom - (bottom - top) * (number - scale.bottom) / (scale.top - scale.bottom);
   const active = rows.findIndex(row => row.key === state.current);
   if (active >= 0) {
     ctx.fillStyle = colors.selected;
@@ -405,9 +420,9 @@ function drawChart(canvas, rows, mode) {
 
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (let tick = 0; tick <= scale.top + scale.step * 0.001; tick += scale.step) {
+  for (let tick = scale.bottom; tick <= scale.top + scale.step * 0.001; tick += scale.step) {
     const line = y(tick);
-    ctx.strokeStyle = colors.grid;
+    ctx.strokeStyle = mode === "net" && tick === 0 ? colors.muted : colors.grid;
     ctx.beginPath(); ctx.moveTo(left, line); ctx.lineTo(width - right, line); ctx.stroke();
     ctx.fillStyle = colors.muted;
     ctx.fillText(isRate ? tick + "%" : shortNumber.format(tick), left - 6, line);
@@ -430,14 +445,16 @@ function drawChart(canvas, rows, mode) {
       ctx.beginPath(); ctx.arc(x(i), y(row.rate), i === active ? 4.7 : 3.2, 0, Math.PI * 2); ctx.fill();
       if (row.partial) ctx.stroke();
     });
-    ctx.textAlign = "center";
-    ctx.fillStyle = colors.muted;
-    const labelEvery = Math.max(1, Math.ceil(37 / stride));
+  } else if (mode === "net") {
+    const bar = Math.max(1, Math.min(28, stride * 0.62));
+    const baseline = y(0);
     rows.forEach((row, i) => {
-      if ((rows.length - 1 - i) % labelEvery !== 0) return;
-      const label = rows.length > 24 ? row.key.slice(2).replace("-", "/") : monthShort.format(monthDate(row.key)).replace(".", "");
-      ctx.fillText(label, x(i), bottom + 15);
+      ctx.globalAlpha = row.partial ? 0.57 : 1;
+      ctx.fillStyle = row.net < 0 ? colors.expense : colors.income;
+      const end = y(row.net);
+      ctx.fillRect(x(i) - bar / 2, Math.min(baseline, end), bar, Math.abs(baseline - end));
     });
+    ctx.globalAlpha = 1;
   } else {
     const bar = Math.max(1, Math.min(20, stride * 0.32));
     rows.forEach((row, i) => {
@@ -449,14 +466,23 @@ function drawChart(canvas, rows, mode) {
     });
     ctx.globalAlpha = 1;
   }
+  if (mode !== "amount") {
+    ctx.textAlign = "center";
+    ctx.fillStyle = colors.muted;
+    const labelEvery = Math.max(1, Math.ceil(37 / stride));
+    rows.forEach((row, i) => {
+      if ((rows.length - 1 - i) % labelEvery !== 0) return;
+      const label = rows.length > 24 ? row.key.slice(2).replace("-", "/") : monthShort.format(monthDate(row.key)).replace(".", "");
+      ctx.fillText(label, x(i), bottom + 15);
+    });
+  }
   canvas.chartArea = { left, stride, rows };
 }
 
 function drawCharts() {
   const rows = state.period?.months;
   if (!rows?.length) return;
-  drawChart(canvases[0], rows, "amount");
-  drawChart(canvases[1], rows, "rate");
+  for (const [mode, canvas] of charts) drawChart(canvas, rows, mode);
 }
 
 function setSourceError(value) {
@@ -701,7 +727,7 @@ byId("savings-form").addEventListener("submit", event => {
   byId("savings-dialog").close();
   renderPeriod(state.current);
 });
-for (const canvas of canvases) {
+for (const [, canvas] of charts) {
   canvas.addEventListener("click", event => {
     if (!canvas.chartArea) return;
     const { left, stride, rows } = canvas.chartArea;

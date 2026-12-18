@@ -73,15 +73,21 @@ select, input { width: 100%; padding: 9px 12px; min-height: 42px; border: 1px so
 .legend span { display: inline-flex; gap: 6px; align-items: center; }
 canvas { display: block; width: 100%; cursor: crosshair; }
 #amount-chart { height: 205px; }
+#net-chart { height: 152px; }
 #rate-chart { height: 128px; }
+.chart-heading { margin-top: 8px; color: var(--muted); font-size: .875rem; font-weight: 650; }
 .rate-legend { margin-top: 8px; }
 .chart-note { margin: 8px 0 0; color: var(--muted); font-size: .8125rem; line-height: 1.4; }
 .month-details { margin-top: 13px; border-top: 1px solid var(--border); padding-top: 10px; }
 summary { cursor: pointer; color: #245c4b; font-size: .875rem; font-weight: 620; }
+.table-scroll { overflow-x: auto; }
 table { width: 100%; margin-top: 9px; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
 td, th { text-align: right; padding: 7px 3px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 td:first-child, th:first-child { text-align: left; }
 .table-month { color: #245c4b; background: none; border: 0; padding: 0; text-align: left; }
+.net-value { font-weight: 650; }
+.net-value[data-sign="1"] { color: #245c4b; }
+.net-value[data-sign="-1"] { color: #983d2c; }
 tr.selected { background: #eaf3ed; }
 .breakdown-list { margin-top: 14px; display: grid; gap: 11px; }
 .breakdown-row { min-width: 0; }
@@ -125,6 +131,7 @@ dialog input { margin-top: 6px; }
   .section-head { flex-wrap: wrap; }
   table { font-size: .73rem; }
   #amount-chart { height: 163px; }
+  #net-chart { height: 122px; }
   #rate-chart { height: 108px; }
 }
 .trends { grid-column: 1 / -1; }

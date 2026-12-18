@@ -136,6 +136,7 @@ function aggregate(rows, fromDay, toDay, savingsIds) {
 
 function formatted(data) {
   return {income: data.income / 100, expense: data.expense / 100, saved: data.saved / 100,
+    net: (data.income - data.expense) / 100,
     rate: data.income && !data.missingIncomeFx ? Math.round(data.saved / data.income * 10000) / 100 : null,
     missingFx: data.missingFx};
 }

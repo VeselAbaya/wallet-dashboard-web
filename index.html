@@ -8,9 +8,9 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Личные финансы · Wallet</title>
-  <link rel="stylesheet" href="./app.css?v=backup-picker">
+  <link rel="stylesheet" href="./app.css?v=net-income">
   <script defer src="./vendor/sql-wasm-browser.js"></script>
-  <script type="module" src="./app.js?v=shared-oauth"></script>
+  <script type="module" src="./app.js?v=net-income"></script>
 </head>
 <body>
   <header class="top">
@@ -81,15 +81,19 @@
           </div>
           <div class="legend"><span><i class="swatch income"></i>Доходы</span><span><i class="swatch expense"></i>Расходы</span></div>
           <canvas id="amount-chart" aria-label="График доходов и расходов" role="img"></canvas>
+          <h3 id="net-chart-title" class="chart-heading">Доходы минус расходы</h3>
+          <canvas id="net-chart" aria-labelledby="net-chart-title" aria-describedby="chart-note" role="img"></canvas>
           <div class="legend rate-legend"><span><i class="swatch savings"></i>Норма сбережений</span></div>
           <canvas id="rate-chart" aria-label="График нормы сбережений" role="img"></canvas>
           <p class="chart-note" id="chart-note"></p>
           <details class="month-details">
             <summary>Помесячная таблица</summary>
-            <table>
-              <thead><tr><th scope="col">Месяц</th><th scope="col">Доходы</th><th scope="col">Расходы</th><th scope="col">Сбережения</th><th scope="col">Доля</th></tr></thead>
-              <tbody id="table"></tbody>
-            </table>
+            <div class="table-scroll" role="region" aria-label="Помесячная таблица" tabindex="0">
+              <table>
+                <thead><tr><th scope="col">Месяц</th><th scope="col">Доходы</th><th scope="col">Расходы</th><th scope="col">Разница</th><th scope="col">Сбережения</th><th scope="col">Доля</th></tr></thead>
+                <tbody id="table"></tbody>
+              </table>
+            </div>
           </details>
         </section>
         <section class="month-overview" aria-labelledby="month-title">
