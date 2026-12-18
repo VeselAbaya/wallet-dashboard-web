@@ -8,9 +8,9 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Личные финансы · Wallet</title>
-  <link rel="stylesheet" href="./app.css">
+  <link rel="stylesheet" href="./app.css?v=period-report">
   <script defer src="./vendor/sql-wasm-browser.js"></script>
-  <script type="module" src="./app.js?v=drive-resume-2"></script>
+  <script type="module" src="./app.js?v=period-report"></script>
 </head>
 <body>
   <header class="top">
@@ -30,10 +30,6 @@
         <h1>Личные финансы</h1>
         <p id="as-of">Выбери источник данных</p>
       </div>
-      <div class="month-control" id="month-control" hidden>
-        <label for="active-month">Месяц отчёта</label>
-        <select id="active-month"></select>
-      </div>
     </section>
     <section id="empty" class="panel empty">
       <h2>Открыть бэкап Wallet</h2>
@@ -45,29 +41,41 @@
     </section>
     <input id="backup-file" type="file" accept=".wallet,application/x-sqlite3,application/octet-stream" hidden>
     <div id="dashboard" hidden>
-      <section class="metrics" aria-label="Итоги месяца">
+      <section class="panel period-controls" aria-labelledby="period-title">
+        <h2 id="period-title">Период отчёта</h2>
+        <div class="period-options">
+          <div class="segments" role="group" aria-label="Готовые периоды">
+            <button type="button" data-range="6" aria-pressed="false">6 мес.</button>
+            <button type="button" data-range="12" aria-pressed="true">12 мес.</button>
+            <button type="button" data-range="year" aria-pressed="false">С начала года</button>
+            <button type="button" data-range="all" aria-pressed="false">Вся история</button>
+          </div>
+          <form id="period-form" class="period-form" aria-label="Произвольный период">
+            <div class="date-field"><label for="period-from">С даты</label><input id="period-from" type="date" required></div>
+            <div class="date-field"><label for="period-to">По дату</label><input id="period-to" type="date" required></div>
+            <button type="submit" class="button">Применить</button>
+          </form>
+        </div>
+        <p id="period-error" role="alert" hidden></p>
+      </section>
+      <section class="metrics" aria-label="Итоги за период" aria-live="polite">
         <article class="metric">
-          <h2><i class="swatch income"></i>Доходы</h2>
-          <strong id="income"></strong><p id="income-note"></p>
+          <h2><i class="swatch income"></i>Доходы за период</h2>
+          <strong id="period-income"></strong>
         </article>
         <article class="metric">
-          <h2><i class="swatch expense"></i>Расходы</h2>
-          <strong id="expense"></strong><p id="expense-note"></p>
+          <h2><i class="swatch expense"></i>Расходы за период</h2>
+          <strong id="period-expense"></strong>
         </article>
         <article class="metric saving">
-          <h2><i class="swatch savings"></i>Норма сбережений</h2>
-          <strong id="rate"></strong><p id="rate-note"></p>
+          <h2><i class="swatch savings"></i>Норма сбережений за период</h2>
+          <strong id="period-rate"></strong><p id="period-rate-note"></p>
         </article>
       </section>
       <div class="layout">
         <section class="panel trends">
           <div class="section-head">
             <div><h2>Динамика по месяцам</h2><p id="trend-range"></p></div>
-            <div class="segments" role="group" aria-label="Период графика">
-              <button type="button" data-range="6" aria-pressed="false">6 мес.</button>
-              <button type="button" data-range="12" aria-pressed="true">12 мес.</button>
-              <button type="button" data-range="all" aria-pressed="false">Всё</button>
-            </div>
           </div>
           <div class="legend"><span><i class="swatch income"></i>Доходы</span><span><i class="swatch expense"></i>Расходы</span></div>
           <canvas id="amount-chart" aria-label="График доходов и расходов" role="img"></canvas>
@@ -81,6 +89,29 @@
               <tbody id="table"></tbody>
             </table>
           </details>
+        </section>
+        <section class="month-overview" aria-labelledby="month-title">
+          <div class="month-heading">
+            <h2 id="month-title">Разбор месяца</h2>
+            <div class="month-control">
+              <label for="active-month">Месяц отчёта</label>
+              <select id="active-month"></select>
+            </div>
+          </div>
+          <div class="metrics" aria-label="Итоги месяца">
+            <article class="metric">
+              <h3><i class="swatch income"></i>Доходы</h3>
+              <strong id="income"></strong><p id="income-note"></p>
+            </article>
+            <article class="metric">
+              <h3><i class="swatch expense"></i>Расходы</h3>
+              <strong id="expense"></strong><p id="expense-note"></p>
+            </article>
+            <article class="metric">
+              <h3><i class="swatch savings"></i>Норма сбережений</h3>
+              <strong id="rate"></strong><p id="rate-note"></p>
+            </article>
+          </div>
         </section>
         <section class="panel breakdown">
           <div class="section-head"><div><h2>Куда ушли деньги</h2><p id="spending-period"></p></div></div>

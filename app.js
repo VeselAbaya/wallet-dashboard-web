@@ -1,4 +1,4 @@
-import {analyze, maxBackupBytes} from "./analytics.mjs";
+import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=period-report";
 import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs?v=drive-resume-2";
 
 const byId = id => document.getElementById(id);
@@ -8,9 +8,10 @@ const shortNumber = new Intl.NumberFormat("ru-RU", { notation: "compact", maximu
 const monthLong = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
 const monthShort = new Intl.DateTimeFormat("ru-RU", { month: "short", timeZone: "UTC" });
 const snapshotDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "long", timeZone: "Europe/Moscow" });
+const reportDate = new Intl.DateTimeFormat("ru-RU", {dateStyle: "long", timeZone: "UTC"});
 const colors = { ink: "#1b2b26", muted: "#587067", grid: "#e5ebe5", selected: "#edf5ee",
   income: "#328368", expense: "#be6249", savings: "#536cb1" };
-const state = {data: null, current: "", range: 12, allCategories: false, busy: false, access: null, driveVersion: ""};
+const state = {data: null, period: null, current: "", range: "12", allCategories: false, busy: false, access: null, driveVersion: ""};
 const settingsKey = "wallet-dashboard:drive-v1";
 const defaults = {client: "678081678412-igp9u2ql1ndm2fq3iec274j461tfbh0d.apps.googleusercontent.com", folder: ""};
 let settings = defaults;
@@ -114,7 +115,7 @@ async function refresh() {
         return;
       }
       const bytes = await downloadBackup(state.access.value, file.id, signal);
-      const previous = state.current === state.data?.months.at(-1)?.key ? "" : state.current;
+      const previous = state.current === state.period?.months.at(-1)?.key ? "" : state.current;
       const data = await browserAnalysis(bytes, {...file, kind: "drive"});
       state.driveVersion = version;
       applyData(data, previous);
@@ -143,47 +144,84 @@ function showIssue(message) {
 function applyData(data, preferred = "") {
   state.data = data;
   sourceStatus();
-  const isEmpty = !data.months.length;
-  byId("empty").hidden = !isEmpty;
-  byId("dashboard").hidden = isEmpty;
-  byId("month-control").hidden = isEmpty;
-  if (isEmpty) return;
+  for (const input of byId("period-form").querySelectorAll('input[type="date"]')) {
+    input.min = data.bounds.from;
+    input.max = data.bounds.to;
+  }
+  byId("empty").hidden = true;
+  byId("dashboard").hidden = false;
+  renderPeriod(preferred);
+}
+
+function selectedDates() {
+  const {from: first, to: latest} = state.data.bounds;
+  if (typeof state.range === "object") {
+    const from = state.range.from < first ? first : state.range.from;
+    const to = state.range.to > latest ? latest : state.range.to;
+    if (from <= to) return {from, to};
+    state.range = "12";
+  }
+  let from = first;
+  if (state.range === "year") from = latest.slice(0, 4) + "-01-01";
+  if (state.range === "6" || state.range === "12") {
+    from = adjacentMonth(latest.slice(0, 7), 1 - Number(state.range)) + "-01";
+  }
+  return {from: from < first ? first : from, to: latest};
+}
+
+function renderPeriod(preferred) {
+  const {from, to} = selectedDates();
+  const {months, totals} = state.data.summarize(from, to);
+  state.period = {from, to, months, totals};
+  byId("period-from").value = from;
+  byId("period-to").value = to;
+  byId("period-error").hidden = true;
+  for (const choice of document.querySelectorAll("[data-range]")) {
+    choice.setAttribute("aria-pressed", String(choice.dataset.range === state.range));
+  }
+  setText("period-income", money.format(totals.income));
+  setText("period-expense", money.format(totals.expense));
+  setText("period-rate", rateText(totals.rate));
+  setText("period-rate-note", totals.missingIncomeFx ? "Часть доходов без курса"
+    : totals.rate === null ? "За период нет доходов"
+    : money.format(totals.saved) + " на сберегательные счета");
+
   const select = byId("active-month");
-  select.replaceChildren(...data.months.slice().reverse().map(month => {
+  select.replaceChildren(...months.slice().reverse().map(month => {
     const option = element("option", monthLabel(month));
     option.value = month.key;
     return option;
   }));
-  state.current = data.months.some(month => month.key === preferred) ? preferred : data.months.at(-1).key;
+  state.current = months.some(month => month.key === preferred) ? preferred : months.at(-1).key;
   select.value = state.current;
   state.allCategories = false;
   renderMonth();
 }
 
 function monthLabel(month) {
-  return monthName(month.key) + (month.partial ? " · по " + month.asOfDay + "-е" : "");
+  const name = monthName(month.key);
+  if (!month.partial) return name;
+  if (month.fromDay === 1) return name + " · по " + month.toDay + "-е";
+  return name + (month.fromDay === month.toDay ? " · " + month.fromDay + "-е" : " · " + month.fromDay + "–" + month.toDay);
 }
 
 function currentMonth() {
-  return state.data?.months.find(month => month.key === state.current);
-}
-
-function visibleMonths() {
-  const months = state.data?.months || [];
-  if (state.range === "all" || !months.length) return months;
-  const selected = months.findIndex(month => month.key === state.current);
-  const latestStart = Math.max(0, months.length - state.range);
-  if (selected >= latestStart) return months.slice(latestStart);
-  const end = Math.max(state.range, selected + 1);
-  return months.slice(end - state.range, end);
+  return state.period?.months.find(month => month.key === state.current);
 }
 
 function deltaNote(month, field) {
   const previous = month.comparison;
-  if (!previous || previous[field] === 0 || previous.missingFx || month.missingFx) return "За выбранный месяц";
+  if (!previous || previous[field] === 0 || previous.missingFx || month.missingFx) {
+    return month.partial ? "За выбранные даты месяца" : "За выбранный месяц";
+  }
   const delta = 100 * (month[field] / previous[field] - 1);
   const number = (delta > 0 ? "+" : delta < 0 ? "−" : "") + percent.format(Math.abs(delta)) + "%";
-  const period = previous.days ? " к первым " + previous.days + " дн. прошлого месяца" : " к прошлому месяцу";
+  let period = " к прошлому месяцу";
+  if (previous.partial) {
+    if (previous.fromDay === previous.toDay) period = " к " + previous.fromDay + "-му числу прошлого месяца";
+    else if (previous.fromDay === 1) period = " к первым " + previous.toDay + " дн. прошлого месяца";
+    else period = " к " + previous.fromDay + "–" + previous.toDay + " числам прошлого месяца";
+  }
   return number + period;
 }
 
@@ -202,7 +240,7 @@ function renderMonth() {
 }
 
 function selectMonth(key) {
-  if (key === state.current || !state.data?.months.some(month => month.key === key)) return;
+  if (key === state.current || !state.period?.months.some(month => month.key === key)) return;
   state.current = key;
   state.allCategories = false;
   byId("active-month").value = key;
@@ -234,14 +272,13 @@ function renderLists(month) {
 }
 
 function renderTrend() {
-  const rows = visibleMonths();
-  if (!rows.length) return;
-  setText("trend-range", monthName(rows[0].key) + " — " + monthName(rows.at(-1).key));
-  const pending = rows.filter(month => month.partial);
-  const missing = rows.reduce((total, month) => total + month.missingFx, 0);
+  const {months: rows, from, to, totals} = state.period;
+  const fromLabel = reportDate.format(new Date(from + "T00:00:00Z"));
+  const toLabel = reportDate.format(new Date(to + "T00:00:00Z"));
+  setText("trend-range", from === to ? fromLabel : fromLabel + " — " + toLabel);
   const details = [];
-  if (pending.length) details.push("Последний месяц учтён по " + pending[0].asOfDay + "-е число.");
-  if (missing) details.push("Операции без доступного курса: " + missing + ". Для таких месяцев суммы могут быть неполными.");
+  if (rows.some(month => month.partial)) details.push("Неполные месяцы рассчитаны по выбранным датам.");
+  if (totals.missingFx) details.push("Операции без доступного курса: " + totals.missingFx + ". Для таких месяцев суммы могут быть неполными.");
   setText("chart-note", details.join(" "));
   byId("table").replaceChildren(...rows.slice().reverse().map(month => {
     const tr = element("tr", undefined, month.key === state.current ? "selected" : "");
@@ -350,8 +387,8 @@ function drawChart(canvas, rows, mode) {
 }
 
 function drawCharts() {
-  const rows = visibleMonths();
-  if (!rows.length) return;
+  const rows = state.period?.months;
+  if (!rows?.length) return;
   drawChart(canvases[0], rows, "amount");
   drawChart(canvases[1], rows, "rate");
 }
@@ -463,11 +500,22 @@ document.addEventListener("visibilitychange", () => {
 });
 for (const button of document.querySelectorAll("[data-range]")) {
   button.addEventListener("click", () => {
-    state.range = button.dataset.range === "all" ? "all" : Number(button.dataset.range);
-    for (const choice of document.querySelectorAll("[data-range]")) choice.setAttribute("aria-pressed", String(choice === button));
-    renderTrend();
+    state.range = button.dataset.range;
+    renderPeriod(state.current);
   });
 }
+byId("period-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const from = byId("period-from").value, to = byId("period-to").value;
+  if (from > to) {
+    setText("period-error", "Дата начала должна быть раньше даты окончания или совпадать с ней.");
+    byId("period-error").hidden = false;
+    return;
+  }
+  state.range = {from, to};
+  renderPeriod(state.current);
+});
+byId("period-form").addEventListener("input", () => { byId("period-error").hidden = true; });
 for (const canvas of canvases) {
   canvas.addEventListener("click", event => {
     if (!canvas.chartArea) return;

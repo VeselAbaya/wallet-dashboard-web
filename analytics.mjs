@@ -79,7 +79,7 @@ export function readEntries(SQLite, buffer, cutoff) {
   }
 }
 
-function adjacentMonth(key, count) {
+export function adjacentMonth(key, count) {
   const [year, month] = key.split("-").map(Number);
   return new Date(Date.UTC(year, month - 1 + count, 1)).toISOString().slice(0, 7);
 }
@@ -102,11 +102,12 @@ function rateOn(date, series) {
   return quote && Date.parse(date) - Date.parse(quote) <= 14 * 86400000 && Number(rate) > 0 ? Number(rate) : null;
 }
 
-function aggregate(rows, limit = 31) {
+function aggregate(rows, fromDay, toDay) {
   const categories = new Map(), savings = Object.fromEntries(savingsNames.map(name => [name, 0]));
   const result = {income: 0, expense: 0, saved: 0, missingFx: 0, missingIncomeFx: 0, categories, savings};
   for (const entry of rows) {
-    if (+entry.date.slice(8) > limit) continue;
+    const day = +entry.date.slice(8);
+    if (day < fromDay || day > toDay) continue;
     if (entry.cents === null) {
       result.missingFx++;
       if (entry.type === 1) result.missingIncomeFx++;
@@ -133,7 +134,7 @@ function formatted(data) {
     missingFx: data.missingFx};
 }
 
-export function monthlyData(entries, rates, cutoff) {
+function groupByMonth(entries, rates) {
   const months = new Map();
   const series = Object.fromEntries(Object.entries(rates).map(([key, data]) =>
     [key, {...data, days: Object.keys(data.values).sort()}]));
@@ -143,28 +144,36 @@ export function monthlyData(entries, rates, cutoff) {
     const fx = entry.currency === "RUB" ? 1 : rateOn(entry.date, series[entry.currency]);
     const absolute = (entry.value * (fx ?? 0)) * 100;
     const cents = fx === null ? null : Math.round(absolute + Number.EPSILON * absolute);
-    months.get(month).push({...entry, cents});
+    months.get(month).push({date: entry.date, type: entry.type, group: entry.group, category: entry.category, cents});
   }
+  return months;
+}
 
-  const end = cutoff.slice(0, 7);
-  const cutoffDay = +cutoff.slice(8);
-  const start = [...months.keys()].sort()[0] || end;
+function summarizePeriod(months, from, to) {
+  const start = from.slice(0, 7);
+  const end = to.slice(0, 7);
+  const total = {income: 0, expense: 0, saved: 0, missingFx: 0, missingIncomeFx: 0};
   const result = [];
   for (let key = start; key <= end; key = adjacentMonth(key, 1)) {
-    const current = aggregate(months.get(key) || []);
+    const days = daysInMonth(key);
+    const fromDay = key === start ? +from.slice(8) : 1;
+    const toDay = key === end ? +to.slice(8) : days;
+    const partial = fromDay > 1 || toDay < days;
+    const current = aggregate(months.get(key) || [], fromDay, toDay);
+    for (const field of Object.keys(total)) total[field] += current[field];
     const previousKey = adjacentMonth(key, -1);
     const previousRows = months.get(previousKey);
-    const partial = key === end && cutoffDay < daysInMonth(end);
-    const days = partial ? Math.min(cutoffDay, daysInMonth(previousKey)) : null;
-    const previous = previousRows && aggregate(previousRows, days ?? 31);
+    const previousEnd = daysInMonth(previousKey);
+    const compareTo = partial ? Math.min(toDay, previousEnd) : previousEnd;
+    const previous = previousRows && fromDay <= compareTo && aggregate(previousRows, fromDay, compareTo);
     const categories = [...current.categories].map(([name, value]) => ({
       name, amount: value.amount / 100, count: value.count,
     })).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "ru"));
-    result.push({key, partial, asOfDay: partial ? cutoffDay : null, ...formatted(current), categories,
+    result.push({key, partial, fromDay, toDay, ...formatted(current), categories,
       savings: Object.fromEntries(Object.entries(current.savings).map(([name, cents]) => [name, cents / 100])),
-      comparison: previous ? {key: previousKey, days, ...formatted(previous)} : null});
+      comparison: previous ? {fromDay, toDay: compareTo, partial, ...formatted(previous)} : null});
   }
-  return result;
+  return {months: result, totals: {...formatted(total), missingIncomeFx: total.missingIncomeFx}};
 }
 
 export async function ratesFor(entries, archive) {
@@ -219,5 +228,10 @@ export async function analyze(SQLite, bytes, source, archive) {
   const asOf = localDate(stamp);
   const entries = readEntries(SQLite, bytes, asOf);
   const rates = await ratesFor(entries, archive);
-  return {source: {...source, asOf: stamp.toISOString(), file: source.name}, months: monthlyData(entries, rates, asOf)};
+  const months = groupByMonth(entries, rates);
+  return {
+    source: {...source, asOf: stamp.toISOString(), file: source.name},
+    bounds: {from: entries[0]?.date || asOf, to: asOf},
+    summarize: (from, to) => summarizePeriod(months, from, to),
+  };
 }
