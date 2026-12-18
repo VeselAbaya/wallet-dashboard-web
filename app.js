@@ -12,9 +12,16 @@ const reportDate = new Intl.DateTimeFormat("ru-RU", {dateStyle: "long", timeZone
 const colors = { ink: "#1b2b26", muted: "#587067", grid: "#e5ebe5", selected: "#edf5ee",
   income: "#328368", expense: "#be6249", savings: "#536cb1" };
 const state = {data: null, period: null, current: "", range: "12", allCategories: false, busy: false, access: null, followLatest: true};
-const settingsKey = "wallet-dashboard:drive-v1";
-const savingsKey = "wallet-dashboard:savings-accounts-v1";
-const defaults = {client: "678081678412-igp9u2ql1ndm2fq3iec274j461tfbh0d.apps.googleusercontent.com", folder: ""};
+const sharedConnection = new URLSearchParams(location.search).get("connection") === "shared";
+const storagePrefix = sharedConnection ? "wallet-dashboard:shared" : "wallet-dashboard";
+const settingsKey = storagePrefix + ":drive-v1";
+const savingsKey = storagePrefix + ":savings-accounts-v1";
+const defaults = {
+  client: sharedConnection
+    ? "504234851225-0vrun1r3g78itbah0pvsi1blkhil8i18.apps.googleusercontent.com"
+    : "678081678412-igp9u2ql1ndm2fq3iec274j461tfbh0d.apps.googleusercontent.com",
+  folder: "",
+};
 let settings = defaults;
 let preferredSavings = null;
 let useDefaultSavings = true;
