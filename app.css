@@ -140,6 +140,28 @@ dialog h3 { font-size: 1rem; }
 .month-heading h2 { font-size: 1.16rem; }
 .month-overview .metrics { margin-bottom: 0; }
 .month-overview .metric strong { font-size: clamp(1.25rem, 2.5vw, 1.9rem); }
+.metric.saving .savings-picker-button {
+  margin-top: 10px;
+  min-height: 34px;
+  background: transparent;
+  border-color: #729185;
+  color: #f7fcf4;
+}
+.metric.saving .savings-picker-button:hover { background: #285447; }
+.account-choices { max-height: min(52vh, 390px); overflow-y: auto; }
+.account-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 5px 8px 5px 3px;
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
+}
+.account-choice input { width: 1.1rem; height: 1.1rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--brand); }
+.account-choice span { overflow-wrap: anywhere; }
+.account-choice small { color: var(--muted); font-size: .79rem; }
 @media (max-width: 570px) {
   .period-form .date-field { flex: 1 1 116px; }
   .period-form .button { width: 100%; }

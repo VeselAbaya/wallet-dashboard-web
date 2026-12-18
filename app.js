@@ -1,4 +1,4 @@
-import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=period-report";
+import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=accounts-picker";
 import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs?v=drive-resume-2";
 
 const byId = id => document.getElementById(id);
@@ -13,8 +13,11 @@ const colors = { ink: "#1b2b26", muted: "#587067", grid: "#e5ebe5", selected: "#
   income: "#328368", expense: "#be6249", savings: "#536cb1" };
 const state = {data: null, period: null, current: "", range: "12", allCategories: false, busy: false, access: null, driveVersion: ""};
 const settingsKey = "wallet-dashboard:drive-v1";
+const savingsKey = "wallet-dashboard:savings-accounts-v1";
 const defaults = {client: "678081678412-igp9u2ql1ndm2fq3iec274j461tfbh0d.apps.googleusercontent.com", folder: ""};
 let settings = defaults;
+let preferredSavings = null;
+let useDefaultSavings = true;
 let previouslyConnected = false;
 let googleReady;
 let engine;
@@ -26,6 +29,10 @@ try {
   previouslyConnected = Boolean(saved?.client);
 }
 catch (error) { if (!(error instanceof Error)) throw error; }
+try {
+  const saved = JSON.parse(localStorage.getItem(savingsKey));
+  if (Array.isArray(saved)) preferredSavings = new Set(saved.filter(id => typeof id === "string"));
+} catch (error) { if (!(error instanceof Error)) throw error; }
 const canvases = [byId("amount-chart"), byId("rate-chart")];
 const monthDate = key => new Date(key + "-01T00:00:00Z");
 const monthName = key => monthLong.format(monthDate(key)).replace(" г.", "");
@@ -171,7 +178,7 @@ function selectedDates() {
 
 function renderPeriod(preferred) {
   const {from, to} = selectedDates();
-  const {months, totals} = state.data.summarize(from, to);
+  const {months, totals} = state.data.summarize(from, to, preferredSavings);
   state.period = {from, to, months, totals};
   byId("period-from").value = from;
   byId("period-to").value = to;
@@ -184,6 +191,7 @@ function renderPeriod(preferred) {
   setText("period-rate", rateText(totals.rate));
   setText("period-rate-note", totals.missingIncomeFx ? "Часть доходов без курса"
     : totals.rate === null ? "За период нет доходов"
+    : !months[0].savings.length ? "Сберегательные счета не выбраны"
     : money.format(totals.saved) + " на сберегательные счета");
 
   const select = byId("active-month");
@@ -268,7 +276,31 @@ function renderLists(month) {
   byId("more-categories").hidden = categories.length <= 5;
   setText("more-categories", state.allCategories ? "Показать меньше" : "Все категории");
   byId("more-categories").setAttribute("aria-expanded", String(state.allCategories));
-  byId("savings").replaceChildren(...Object.entries(month.savings).map(([name, value]) => breakdownRow(name, value, month.saved)));
+  const savings = byId("savings");
+  savings.replaceChildren(...month.savings.map(account =>
+    breakdownRow(account.name + " · " + account.currency, account.amount, month.saved)));
+  if (!month.savings.length) savings.append(element("p", "Выбери счета в карточке нормы сбережений.", "quiet"));
+}
+
+function updateSavingsCount() {
+  const count = byId("account-choices").querySelectorAll("input:checked").length;
+  setText("savings-selection-count", "Выбрано " + count + " из " + state.data.accounts.length);
+}
+
+function openSavings() {
+  useDefaultSavings = preferredSavings === null;
+  const choices = state.data.accounts.map(account => {
+    const row = element("label", undefined, "account-choice");
+    const checkbox = element("input");
+    checkbox.type = "checkbox";
+    checkbox.value = account.id;
+    checkbox.checked = useDefaultSavings ? account.defaultSavings : preferredSavings.has(account.id);
+    row.append(checkbox, element("span", account.name), element("small", account.currency));
+    return row;
+  });
+  byId("account-choices").replaceChildren(...choices);
+  updateSavingsCount();
+  byId("savings-dialog").showModal();
 }
 
 function renderTrend() {
@@ -516,6 +548,31 @@ byId("period-form").addEventListener("submit", event => {
   renderPeriod(state.current);
 });
 byId("period-form").addEventListener("input", () => { byId("period-error").hidden = true; });
+byId("savings-open").addEventListener("click", openSavings);
+byId("savings-close").addEventListener("click", () => byId("savings-dialog").close());
+byId("account-choices").addEventListener("change", () => {
+  useDefaultSavings = false;
+  updateSavingsCount();
+});
+byId("savings-default").addEventListener("click", () => {
+  const defaults = new Set(state.data.accounts.filter(account => account.defaultSavings).map(account => account.id));
+  for (const checkbox of byId("account-choices").querySelectorAll("input")) {
+    checkbox.checked = defaults.has(checkbox.value);
+  }
+  useDefaultSavings = true;
+  updateSavingsCount();
+});
+byId("savings-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const checked = [...byId("account-choices").querySelectorAll("input:checked")];
+  preferredSavings = useDefaultSavings ? null : new Set(checked.map(checkbox => checkbox.value));
+  try {
+    if (preferredSavings === null) localStorage.removeItem(savingsKey);
+    else localStorage.setItem(savingsKey, JSON.stringify([...preferredSavings]));
+  } catch (error) { if (!(error instanceof Error)) throw error; }
+  byId("savings-dialog").close();
+  renderPeriod(state.current);
+});
 for (const canvas of canvases) {
   canvas.addEventListener("click", event => {
     if (!canvas.chartArea) return;

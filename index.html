@@ -8,9 +8,9 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Личные финансы · Wallet</title>
-  <link rel="stylesheet" href="./app.css?v=period-report">
+  <link rel="stylesheet" href="./app.css?v=accounts-picker">
   <script defer src="./vendor/sql-wasm-browser.js"></script>
-  <script type="module" src="./app.js?v=period-report"></script>
+  <script type="module" src="./app.js?v=accounts-picker"></script>
 </head>
 <body>
   <header class="top">
@@ -70,6 +70,7 @@
         <article class="metric saving">
           <h2><i class="swatch savings"></i>Норма сбережений за период</h2>
           <strong id="period-rate"></strong><p id="period-rate-note"></p>
+          <button type="button" class="button savings-picker-button" id="savings-open" aria-haspopup="dialog">Выбрать счета</button>
         </article>
       </section>
       <div class="layout">
@@ -123,9 +124,24 @@
           <div id="savings" class="breakdown-list"></div>
         </section>
       </div>
-      <footer>Суммы в рублях по курсу <a href="https://www.cbr.ru/currency_base/daily/" target="_blank" rel="noreferrer">Банка России</a> на дату операции. Норма сбережений — доля дохода, зачисленная на «Подушку» и оба счёта «Инвестиции».</footer>
+      <footer>Суммы в рублях по курсу <a href="https://www.cbr.ru/currency_base/daily/" target="_blank" rel="noreferrer">Банка России</a> на дату операции. Норма сбережений — доля дохода, зачисленная на выбранные сберегательные счета.</footer>
     </div>
   </main>
+
+  <dialog id="savings-dialog" aria-labelledby="savings-dialog-title">
+    <form id="savings-form">
+      <div class="section-head">
+        <h2 id="savings-dialog-title">Сберегательные счета</h2>
+        <button class="button plain" id="savings-close" type="button" aria-label="Закрыть">×</button>
+      </div>
+      <p id="savings-selection-count" role="status"></p>
+      <div id="account-choices" class="account-choices" role="group" aria-label="Счета из бэкапа Wallet"></div>
+      <div class="dialog-actions">
+        <button type="button" class="button" id="savings-default">По умолчанию</button>
+        <button type="submit" class="button primary">Применить</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="source-dialog">
     <form id="source-form">

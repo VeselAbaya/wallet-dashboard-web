@@ -1,7 +1,6 @@
 const timeZone = "Europe/Moscow";
 const calendar = new Intl.DateTimeFormat("en", {timeZone, year: "numeric", month: "2-digit", day: "2-digit"});
 const backupPattern = /^(\d{4}-\d{2}-\d{2})[ T](\d{2})-(\d{2})-(\d{2})\.wallet$/i;
-const savingsNames = ["Подушка", "Инвестиции", "Инвестиции (Cash)"];
 export const maxBackupBytes = 32 * 1024 * 1024;
 
 function localDate(stamp) {
@@ -25,15 +24,13 @@ export function compareSnapshots(a, b) {
     || new Date(b.modifiedTime) - new Date(a.modifiedTime) || b.name.localeCompare(a.name);
 }
 
-export function savingsGroup(wallet) {
+function defaultSavingsAccount(wallet) {
   const name = wallet.trim().toLocaleLowerCase("ru");
-  if (name === "подушка" || name.startsWith("подушка ")) return savingsNames[0];
-  if (name === "инвестиции") return savingsNames[1];
-  if (name === "инвестиции (cash)") return savingsNames[2];
-  return null;
+  return name === "подушка" || name.startsWith("подушка ")
+    || name === "инвестиции" || name === "инвестиции (cash)";
 }
 
-export function readEntries(SQLite, buffer, cutoff) {
+function readSnapshot(SQLite, buffer, cutoff) {
   const bytes = new Uint8Array(buffer);
   if (bytes.length > maxBackupBytes || bytes.length < 100
       || new TextDecoder().decode(bytes.subarray(0, 16)) !== "SQLite format 3\0") {
@@ -51,26 +48,35 @@ export function readEntries(SQLite, buffer, cutoff) {
     if (db.exec("PRAGMA quick_check")[0]?.values[0]?.[0] !== "ok") {
       throw new Error("Бэкап не прошёл проверку целостности.");
     }
+    const accounts = (db.exec("SELECT id, name, currency FROM wallets")[0]?.values || [])
+      .filter(([, name, currency]) => typeof name === "string" && typeof currency === "string")
+      .map(([id, name, currency]) => ({
+        id: String(id),
+        name: name.trim() || "Счёт " + id,
+        currency: currency.toUpperCase().trim(),
+        defaultSavings: defaultSavingsAccount(name),
+      })).sort((a, b) => a.name.localeCompare(b.name, "ru") || a.currency.localeCompare(b.currency));
+    const accountById = new Map(accounts.map(account => [account.id, account]));
     const query = db.prepare(`
-      SELECT t.date, t.type, t.value, w.name, w.currency, c.name
-      FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet
-      LEFT JOIN categories c ON c.id=t.category
+      SELECT t.date, t.type, t.value, t.wallet, c.name
+      FROM transactions t LEFT JOIN categories c ON c.id=t.category
       WHERE t.type IN (0, 1) ORDER BY t.date
     `);
     try {
       const entries = [];
       while (query.step()) {
-        const [stamp, type, value, wallet, currency, category] = query.get();
+        const [stamp, type, value, wallet, category] = query.get();
         if (!Number.isFinite(stamp)) throw new Error("В бэкапе есть операция без даты.");
         const date = localDate(stamp);
         if (date > cutoff) continue;
-        if (typeof wallet !== "string" || typeof currency !== "string" || !Number.isFinite(value) || value < 0) {
+        const account = accountById.get(String(wallet));
+        if (!account || !Number.isFinite(value) || value < 0) {
           throw new Error("В бэкапе есть операция без счёта, валюты или суммы.");
         }
-        entries.push({date, type, value, currency: currency.toUpperCase().trim(),
-          group: savingsGroup(wallet), category: (category || "").trim() || "Без категории"});
+        entries.push({date, type, value, currency: account.currency,
+          accountId: account.id, category: (category || "").trim() || "Без категории"});
       }
-      return entries;
+      return {accounts, entries};
     } finally {
       query.free();
     }
@@ -102,8 +108,8 @@ function rateOn(date, series) {
   return quote && Date.parse(date) - Date.parse(quote) <= 14 * 86400000 && Number(rate) > 0 ? Number(rate) : null;
 }
 
-function aggregate(rows, fromDay, toDay) {
-  const categories = new Map(), savings = Object.fromEntries(savingsNames.map(name => [name, 0]));
+function aggregate(rows, fromDay, toDay, savingsIds) {
+  const categories = new Map(), savings = new Map();
   const result = {income: 0, expense: 0, saved: 0, missingFx: 0, missingIncomeFx: 0, categories, savings};
   for (const entry of rows) {
     const day = +entry.date.slice(8);
@@ -119,9 +125,9 @@ function aggregate(rows, fromDay, toDay) {
       categories.set(entry.category, category);
     } else {
       result.income += entry.cents;
-      if (entry.group) {
+      if (savingsIds.has(entry.accountId)) {
         result.saved += entry.cents;
-        savings[entry.group] += entry.cents;
+        savings.set(entry.accountId, (savings.get(entry.accountId) || 0) + entry.cents);
       }
     }
   }
@@ -144,33 +150,36 @@ function groupByMonth(entries, rates) {
     const fx = entry.currency === "RUB" ? 1 : rateOn(entry.date, series[entry.currency]);
     const absolute = (entry.value * (fx ?? 0)) * 100;
     const cents = fx === null ? null : Math.round(absolute + Number.EPSILON * absolute);
-    months.get(month).push({date: entry.date, type: entry.type, group: entry.group, category: entry.category, cents});
+    months.get(month).push({date: entry.date, type: entry.type, accountId: entry.accountId, category: entry.category, cents});
   }
   return months;
 }
 
-function summarizePeriod(months, from, to) {
+function summarizePeriod(months, from, to, accounts) {
   const start = from.slice(0, 7);
   const end = to.slice(0, 7);
   const total = {income: 0, expense: 0, saved: 0, missingFx: 0, missingIncomeFx: 0};
   const result = [];
+  const savingsIds = new Set(accounts.map(account => account.id));
   for (let key = start; key <= end; key = adjacentMonth(key, 1)) {
     const days = daysInMonth(key);
     const fromDay = key === start ? +from.slice(8) : 1;
     const toDay = key === end ? +to.slice(8) : days;
     const partial = fromDay > 1 || toDay < days;
-    const current = aggregate(months.get(key) || [], fromDay, toDay);
+    const current = aggregate(months.get(key) || [], fromDay, toDay, savingsIds);
     for (const field of Object.keys(total)) total[field] += current[field];
     const previousKey = adjacentMonth(key, -1);
     const previousRows = months.get(previousKey);
     const previousEnd = daysInMonth(previousKey);
     const compareTo = partial ? Math.min(toDay, previousEnd) : previousEnd;
-    const previous = previousRows && fromDay <= compareTo && aggregate(previousRows, fromDay, compareTo);
+    const previous = previousRows && fromDay <= compareTo && aggregate(previousRows, fromDay, compareTo, savingsIds);
     const categories = [...current.categories].map(([name, value]) => ({
       name, amount: value.amount / 100, count: value.count,
     })).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "ru"));
     result.push({key, partial, fromDay, toDay, ...formatted(current), categories,
-      savings: Object.fromEntries(Object.entries(current.savings).map(([name, cents]) => [name, cents / 100])),
+      savings: accounts.map(account => ({
+        name: account.name, currency: account.currency, amount: (current.savings.get(account.id) || 0) / 100,
+      })).sort((a, b) => b.amount - a.amount),
       comparison: previous ? {fromDay, toDay: compareTo, partial, ...formatted(previous)} : null});
   }
   return {months: result, totals: {...formatted(total), missingIncomeFx: total.missingIncomeFx}};
@@ -226,12 +235,14 @@ export async function ratesFor(entries, archive) {
 export async function analyze(SQLite, bytes, source, archive) {
   const stamp = snapshotTime(source.name, source.modifiedTime);
   const asOf = localDate(stamp);
-  const entries = readEntries(SQLite, bytes, asOf);
+  const {accounts, entries} = readSnapshot(SQLite, bytes, asOf);
   const rates = await ratesFor(entries, archive);
   const months = groupByMonth(entries, rates);
   return {
     source: {...source, asOf: stamp.toISOString(), file: source.name},
+    accounts,
     bounds: {from: entries[0]?.date || asOf, to: asOf},
-    summarize: (from, to) => summarizePeriod(months, from, to),
+    summarize: (from, to, selectedIds = null) => summarizePeriod(months, from, to,
+      accounts.filter(account => selectedIds === null ? account.defaultSavings : selectedIds.has(account.id))),
   };
 }
