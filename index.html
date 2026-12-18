@@ -8,9 +8,9 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Личные финансы · Wallet</title>
-  <link rel="stylesheet" href="./app.css?v=net-income">
+  <link rel="stylesheet" href="./app.css?v=income-details">
   <script defer src="./vendor/sql-wasm-browser.js"></script>
-  <script type="module" src="./app.js?v=net-income"></script>
+  <script type="module" src="./app.js?v=income-details"></script>
 </head>
 <body>
   <header class="top">
@@ -119,12 +119,17 @@
             </article>
           </div>
         </section>
+        <section class="panel breakdown" aria-labelledby="income-categories-title">
+          <div class="section-head"><div><h2 id="income-categories-title">Доходы по категориям</h2><p id="income-period"></p></div></div>
+          <div id="income-categories" class="breakdown-list"></div>
+          <p id="income-categories-note" class="chart-note" hidden>Суммы и доли учитывают поступления с доступным валютным курсом.</p>
+        </section>
         <section class="panel breakdown">
           <div class="section-head"><div><h2>Куда ушли деньги</h2><p id="spending-period"></p></div></div>
           <div id="categories" class="breakdown-list"></div>
           <button type="button" class="button plain" id="more-categories" hidden>Все категории</button>
         </section>
-        <section class="panel breakdown">
+        <section class="panel breakdown savings-breakdown">
           <div class="section-head"><div><h2>Сберегательные счета</h2><p>Поступления по выбранным счетам</p></div></div>
           <div id="savings" class="breakdown-list"></div>
         </section>

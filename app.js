@@ -1,4 +1,4 @@
-import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=net-income";
+import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=income-details";
 import {downloadBackup, folderId, googleToken, listBackups} from "./drive.mjs?v=backup-picker";
 
 const byId = id => document.getElementById(id);
@@ -279,6 +279,7 @@ function renderMonth() {
   setText("income-note", deltaNote(m, "income"));
   setText("expense-note", deltaNote(m, "expense"));
   setText("rate-note", money.format(m.saved) + " на сберегательные счета");
+  setText("income-period", monthLabel(m));
   setText("spending-period", monthLabel(m));
   renderLists(m);
   renderTrend();
@@ -292,11 +293,17 @@ function selectMonth(key) {
   renderMonth();
 }
 
-function breakdownRow(name, amount, max) {
+function breakdownRow(name, amount, max, share) {
   const line = element("div", undefined, "row-line");
-  line.append(element("span", name), element("strong", money.format(amount)));
+  const amountLabel = element("strong", money.format(amount));
+  let value = amountLabel;
+  if (share !== undefined) {
+    value = element("div", undefined, "row-values");
+    value.append(amountLabel, element("small", rateText(share), "row-share"));
+  }
+  line.append(element("span", name), value);
   const progress = element("progress");
-  progress.max = Math.max(1, max);
+  progress.max = max > 0 ? max : 1;
   progress.value = amount;
   progress.setAttribute("aria-label", name);
   const row = element("div", undefined, "breakdown-row");
@@ -305,6 +312,15 @@ function breakdownRow(name, amount, max) {
 }
 
 function renderLists(month) {
+  const incomes = month.incomeCategories.filter(item => item.amount > 0);
+  const incomeList = byId("income-categories");
+  incomeList.replaceChildren(...incomes.map(({name, amount}) =>
+    breakdownRow(name, amount, month.income, 100 * amount / month.income)));
+  if (!incomes.length) {
+    incomeList.append(element("p", month.missingIncomeFx ? "Нет доходов с доступным курсом." : "За выбранные даты доходов нет."));
+  }
+  byId("income-categories-note").hidden = !month.missingIncomeFx || !incomes.length;
+
   const categories = month.categories.filter(item => item.amount > 0);
   const show = state.allCategories ? categories : categories.slice(0, 5);
   const list = byId("categories");

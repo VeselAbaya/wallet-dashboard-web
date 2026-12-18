@@ -109,26 +109,28 @@ function rateOn(date, series) {
 }
 
 function aggregate(rows, fromDay, toDay, savingsIds) {
-  const categories = new Map(), savings = new Map();
-  const result = {income: 0, expense: 0, saved: 0, missingFx: 0, missingIncomeFx: 0, categories, savings};
+  const categories = new Map(), incomeCategories = new Map(), savings = new Map();
+  const result = {income: 0, expense: 0, saved: 0, missingFx: 0, missingIncomeFx: 0, categories, incomeCategories, savings};
   for (const entry of rows) {
     const day = +entry.date.slice(8);
     if (day < fromDay || day > toDay) continue;
     if (entry.cents === null) {
       result.missingFx++;
       if (entry.type === 1) result.missingIncomeFx++;
-    } else if (entry.type === 0) {
-      result.expense += entry.cents;
-      const category = categories.get(entry.category) || {amount: 0, count: 0};
-      category.amount += entry.cents;
-      category.count++;
-      categories.set(entry.category, category);
-    } else {
-      result.income += entry.cents;
-      if (savingsIds.has(entry.accountId)) {
-        result.saved += entry.cents;
-        savings.set(entry.accountId, (savings.get(entry.accountId) || 0) + entry.cents);
-      }
+      continue;
+    }
+
+    const isIncome = entry.type === 1;
+    const byCategory = isIncome ? incomeCategories : categories;
+    const category = byCategory.get(entry.category) || {amount: 0, count: 0};
+    category.amount += entry.cents;
+    category.count++;
+    byCategory.set(entry.category, category);
+
+    result[isIncome ? "income" : "expense"] += entry.cents;
+    if (isIncome && savingsIds.has(entry.accountId)) {
+      result.saved += entry.cents;
+      savings.set(entry.accountId, (savings.get(entry.accountId) || 0) + entry.cents);
     }
   }
   return result;
@@ -138,7 +140,12 @@ function formatted(data) {
   return {income: data.income / 100, expense: data.expense / 100, saved: data.saved / 100,
     net: (data.income - data.expense) / 100,
     rate: data.income && !data.missingIncomeFx ? Math.round(data.saved / data.income * 10000) / 100 : null,
-    missingFx: data.missingFx};
+    missingFx: data.missingFx, missingIncomeFx: data.missingIncomeFx};
+}
+
+function categoryList(categories) {
+  return [...categories].map(([name, value]) => ({name, amount: value.amount / 100, count: value.count}))
+    .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "ru"));
 }
 
 function groupByMonth(entries, rates) {
@@ -174,16 +181,15 @@ function summarizePeriod(months, from, to, accounts) {
     const previousEnd = daysInMonth(previousKey);
     const compareTo = partial ? Math.min(toDay, previousEnd) : previousEnd;
     const previous = previousRows && fromDay <= compareTo && aggregate(previousRows, fromDay, compareTo, savingsIds);
-    const categories = [...current.categories].map(([name, value]) => ({
-      name, amount: value.amount / 100, count: value.count,
-    })).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "ru"));
-    result.push({key, partial, fromDay, toDay, ...formatted(current), categories,
+    result.push({key, partial, fromDay, toDay, ...formatted(current),
+      categories: categoryList(current.categories),
+      incomeCategories: categoryList(current.incomeCategories),
       savings: accounts.map(account => ({
         name: account.name, currency: account.currency, amount: (current.savings.get(account.id) || 0) / 100,
       })).sort((a, b) => b.amount - a.amount),
       comparison: previous ? {fromDay, toDay: compareTo, partial, ...formatted(previous)} : null});
   }
-  return {months: result, totals: {...formatted(total), missingIncomeFx: total.missingIncomeFx}};
+  return {months: result, totals: formatted(total)};
 }
 
 export async function ratesFor(entries, archive) {
