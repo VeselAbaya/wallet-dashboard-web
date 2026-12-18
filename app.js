@@ -1,5 +1,5 @@
 import {adjacentMonth, analyze, maxBackupBytes} from "./analytics.mjs?v=accounts-picker";
-import {downloadBackup, folderId, googleToken, newestBackup} from "./drive.mjs?v=drive-resume-2";
+import {downloadBackup, folderId, googleToken, listBackups} from "./drive.mjs?v=backup-picker";
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 0 });
@@ -11,7 +11,7 @@ const snapshotDate = new Intl.DateTimeFormat("ru-RU", { dateStyle: "long", timeZ
 const reportDate = new Intl.DateTimeFormat("ru-RU", {dateStyle: "long", timeZone: "UTC"});
 const colors = { ink: "#1b2b26", muted: "#587067", grid: "#e5ebe5", selected: "#edf5ee",
   income: "#328368", expense: "#be6249", savings: "#536cb1" };
-const state = {data: null, period: null, current: "", range: "12", allCategories: false, busy: false, access: null, driveVersion: ""};
+const state = {data: null, period: null, current: "", range: "12", allCategories: false, busy: false, access: null, followLatest: true};
 const settingsKey = "wallet-dashboard:drive-v1";
 const savingsKey = "wallet-dashboard:savings-accounts-v1";
 const defaults = {client: "678081678412-igp9u2ql1ndm2fq3iec274j461tfbh0d.apps.googleusercontent.com", folder: ""};
@@ -23,6 +23,8 @@ let googleReady;
 let engine;
 let archivedRates;
 let lastCheck = 0;
+let driveChoices = [];
+let choiceRequest;
 try {
   const saved = JSON.parse(localStorage.getItem(settingsKey));
   settings = {...defaults, ...saved};
@@ -52,7 +54,11 @@ function sourceStatus() {
   setText("source", source.kind === "drive" ? "Google Drive" : "Файл Wallet");
   byId("source").dataset.source = source.kind;
   setText("as-of", "Операции по " + snapshotDate.format(new Date(source.asOf)));
-  byId("refresh").hidden = source.kind !== "drive";
+  setText("backup-name", source.file);
+  byId("backup-name").hidden = false;
+  byId("backup-open").hidden = false;
+  byId("refresh").hidden = source.kind !== "drive" && !state.access;
+  setText("refresh", state.followLatest ? "Обновить" : "Свежий бэкап");
   showIssue("");
 }
 
@@ -89,24 +95,40 @@ async function browserAnalysis(bytes, source) {
   return analyze(sqlite, bytes, source, archive);
 }
 
-async function busy(task) {
+async function busy(task, reportError = showIssue) {
   if (state.busy) return;
   state.busy = true;
-  byId("refresh").disabled = true;
-  byId("empty-file").disabled = true;
-  byId("empty-setup").disabled = true;
+  const controls = ["refresh", "source-open", "empty-file", "empty-setup", "backup-open", "backup-actions", "backup-close"].map(byId);
+  const enabled = controls.filter(control => !control.disabled);
+  for (const control of enabled) control.disabled = true;
+  const pickerOpen = byId("backup-dialog").open;
+  byId("backup-progress").hidden = !pickerOpen;
   try { await task(); }
-  catch (error) { showIssue(error.message || "Не удалось открыть бэкап."); }
+  catch (error) { reportError(error.message || "Не удалось открыть бэкап."); }
   finally {
     state.busy = false;
-    byId("refresh").disabled = false;
-    byId("empty-file").disabled = false;
-    byId("empty-setup").disabled = false;
+    byId("backup-progress").hidden = true;
+    for (const control of enabled) control.disabled = false;
+  }
+}
+
+function validDriveAccess() {
+  return state.access?.expiresAt > Date.now();
+}
+
+async function readDriveBackup(file, signal, followLatest) {
+  if (+file.size > maxBackupBytes) throw new Error("Выбери бэкап Wallet размером до 32 МБ.");
+  try {
+    const bytes = await downloadBackup(state.access.value, file.id, signal);
+    await displayBackup(bytes, {...file, kind: "drive"}, followLatest);
+  } catch (error) {
+    if (error.status === 401) state.access = null;
+    throw error;
   }
 }
 
 async function refresh() {
-  if (!state.access || state.access.expiresAt <= Date.now()) {
+  if (!validDriveAccess()) {
     openSource();
     setSourceError("Подключи Google Drive, чтобы обновить бэкап.");
     return;
@@ -115,17 +137,14 @@ async function refresh() {
     lastCheck = Date.now();
     const signal = AbortSignal.timeout(25000);
     try {
-      const file = await newestBackup(state.access.value, settings.folder || "", signal);
-      const version = file.id + ":" + file.modifiedTime;
-      if (state.driveVersion === version && state.data?.source.kind === "drive") {
-        showIssue("");
+      const [file] = await listBackups(state.access.value, settings.folder, signal);
+      const source = state.data?.source;
+      if (source?.kind === "drive" && source.id === file.id && source.modifiedTime === file.modifiedTime) {
+        state.followLatest = true;
+        sourceStatus();
         return;
       }
-      const bytes = await downloadBackup(state.access.value, file.id, signal);
-      const previous = state.current === state.period?.months.at(-1)?.key ? "" : state.current;
-      const data = await browserAnalysis(bytes, {...file, kind: "drive"});
-      state.driveVersion = version;
-      applyData(data, previous);
+      await readDriveBackup(file, signal, true);
     } catch (error) {
       if (error.status === 401) state.access = null;
       throw error;
@@ -135,12 +154,20 @@ async function refresh() {
 
 async function openFile(file) {
   if (!file) return;
+  setBackupError("");
   await busy(async () => {
     if (file.size > maxBackupBytes) throw new Error("Выбери бэкап Wallet размером до 32 МБ.");
     const input = {name: file.name, modifiedTime: file.lastModified, kind: "local"};
-    const result = await browserAnalysis(await file.arrayBuffer(), input);
-    applyData(result);
-  });
+    await displayBackup(await file.arrayBuffer(), input, false);
+    byId("backup-dialog").close();
+  }, setBackupError);
+}
+
+async function displayBackup(bytes, source, followLatest) {
+  const result = await browserAnalysis(bytes, source);
+  const previous = state.current === state.period?.months.at(-1)?.key ? "" : state.current;
+  state.followLatest = followLatest;
+  applyData(result, previous);
 }
 
 function showIssue(message) {
@@ -440,15 +467,67 @@ function openSource() {
   if (!byId("source-dialog").open) byId("source-dialog").showModal();
 }
 
-function pickFile() {
-  if (byId("source-dialog").open) byId("source-dialog").close();
-  byId("backup-file").click();
+function setBackupError(message) {
+  setText("backup-error", message);
+  byId("backup-error").hidden = !message;
+}
+
+function setBackupStatus(message) {
+  setText("backup-drive-status", message);
+  byId("backup-drive-status").hidden = !message;
+}
+
+async function loadBackupChoices() {
+  choiceRequest?.abort();
+  driveChoices = [];
+  byId("backup-drive-form").hidden = true;
+  byId("backup-retry").hidden = true;
+  byId("backup-connect").hidden = validDriveAccess();
+  if (!validDriveAccess()) {
+    setBackupStatus("Подключи Google Drive, чтобы выбрать файл из папки с бэкапами.");
+    return;
+  }
+  const request = new AbortController();
+  choiceRequest = request;
+  setBackupStatus("Загружаю список бэкапов…");
+  try {
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(25000)]);
+    const files = await listBackups(state.access.value, settings.folder, signal);
+    if (request.signal.aborted) return;
+    driveChoices = files;
+    const select = byId("backup-drive-file");
+    const placeholder = element("option", "Выбери файл");
+    placeholder.value = "";
+    select.replaceChildren(placeholder);
+    for (const file of files) {
+      const option = element("option", file.name);
+      option.value = file.id;
+      select.add(option);
+    }
+    const active = state.data?.source.id;
+    select.value = files.some(file => file.id === active) ? active : "";
+    setBackupStatus("");
+    byId("backup-drive-form").hidden = false;
+  } catch (error) {
+    if (request.signal.aborted) return;
+    if (error.status === 401) state.access = null;
+    byId("backup-connect").hidden = validDriveAccess();
+    byId("backup-retry").hidden = !validDriveAccess();
+    setBackupStatus(error.name === "TimeoutError" ? "Google Drive не ответил вовремя." : error.message);
+  }
+}
+
+function openBackupPicker() {
+  setBackupError("");
+  byId("backup-dialog").showModal();
+  loadBackupChoices();
+  setupGoogle().catch(() => {});
 }
 
 byId("refresh").addEventListener("click", refresh);
 byId("source-open").addEventListener("click", openSource);
 byId("empty-setup").addEventListener("click", async () => {
-  if (state.access?.expiresAt > Date.now()) {
+  if (validDriveAccess()) {
     await refresh();
     return;
   }
@@ -466,11 +545,50 @@ byId("empty-setup").addEventListener("click", async () => {
     button.disabled = false;
   }
 });
-byId("empty-file").addEventListener("click", pickFile);
-byId("dialog-file").addEventListener("click", pickFile);
+byId("empty-file").addEventListener("click", openBackupPicker);
+byId("backup-open").addEventListener("click", openBackupPicker);
+byId("backup-close").addEventListener("click", () => byId("backup-dialog").close());
+byId("backup-dialog").addEventListener("cancel", event => {
+  if (state.busy) event.preventDefault();
+});
+byId("backup-dialog").addEventListener("close", () => {
+  if (!byId("backup-dialog").open) choiceRequest?.abort();
+});
+byId("backup-local").addEventListener("click", () => byId("backup-file").click());
 byId("backup-file").addEventListener("change", event => {
   openFile(event.target.files[0]);
   event.target.value = "";
+});
+byId("backup-retry").addEventListener("click", loadBackupChoices);
+byId("backup-connect").addEventListener("click", async () => {
+  const button = byId("backup-connect");
+  setBackupError("");
+  button.disabled = true;
+  try {
+    await connectDrive(settings.client, settings.folder, {picker: true});
+  } catch (error) {
+    setBackupError(error.message);
+    setupGoogle().catch(() => {});
+  } finally {
+    button.disabled = false;
+  }
+});
+byId("backup-drive-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  setBackupError("");
+  if (!validDriveAccess()) {
+    await loadBackupChoices();
+    return;
+  }
+  const file = driveChoices.find(file => file.id === byId("backup-drive-file").value);
+  if (!file) return;
+  await busy(async () => {
+    await readDriveBackup(file, AbortSignal.timeout(25000), false);
+    byId("backup-dialog").close();
+  }, message => {
+    setBackupError(message);
+    if (!validDriveAccess()) loadBackupChoices();
+  });
 });
 byId("source-close").addEventListener("click", () => byId("source-dialog").close());
 byId("active-month").addEventListener("change", event => selectMonth(event.target.value));
@@ -484,7 +602,10 @@ async function connectDrive(client, folder, options) {
   try { localStorage.setItem(settingsKey, JSON.stringify(settings)); }
   catch (error) { if (!(error instanceof Error)) throw error; }
   state.access = access;
-  state.driveVersion = "";
+  if (options?.picker) {
+    if (byId("backup-dialog").open) await loadBackupChoices();
+    return;
+  }
   byId("source-dialog").close();
   await refresh();
 }
@@ -527,8 +648,8 @@ byId("source-form").addEventListener("submit", async event => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && state.data?.source.kind === "drive" && state.access?.expiresAt > Date.now()
-      && Date.now() - lastCheck > 60000) refresh();
+  if (!document.hidden && state.followLatest && state.data?.source.kind === "drive" && validDriveAccess()
+      && !byId("backup-dialog").open && Date.now() - lastCheck > 60000) refresh();
 });
 for (const button of document.querySelectorAll("[data-range]")) {
   button.addEventListener("click", () => {

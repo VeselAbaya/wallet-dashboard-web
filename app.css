@@ -43,6 +43,8 @@ main { padding-top: 37px; padding-bottom: 32px; }
 .intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
 h1 { font-size: clamp(2.05rem, 3.5vw, 3.2rem); line-height: 1.08; letter-spacing: -.055em; font-weight: 760; }
 .intro p { margin-top: 8px; color: var(--muted); font-size: .91rem; line-height: 1.45; }
+.intro .backup-name { margin-top: 2px; overflow-wrap: anywhere; }
+#backup-open { flex: 0 0 auto; }
 .month-control { display: grid; gap: 6px; min-width: 168px; }
 label { font-size: .875rem; color: var(--muted); font-weight: 600; }
 select, input { width: 100%; padding: 9px 12px; min-height: 42px; border: 1px solid #ccd9d0; border-radius: 8px; color: var(--ink); background: var(--paper); }
@@ -101,7 +103,9 @@ dialog::backdrop { background: #17292076; }
 dialog p { margin: 8px 0 14px; color: var(--muted); font-size: .9rem; line-height: 1.45; }
 dialog input { margin-top: 6px; }
 .dialog-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: .875rem; }
-#source-error { color: #a34734; }
+#source-error, #backup-error { color: #a34734; }
+.backup-actions { min-inline-size: 0; border: 0; padding: 0; margin: 10px 0 0; }
+#backup-drive-form select { margin: 6px 0 12px; }
 @media (max-width: 850px) {
   .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .trends { grid-column: 1 / -1; }

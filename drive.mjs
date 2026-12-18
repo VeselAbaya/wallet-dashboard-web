@@ -92,7 +92,7 @@ async function listFiles(q, fields, token, signal) {
   return files;
 }
 
-export async function newestBackup(token, selectedFolder, signal) {
+export async function listBackups(token, selectedFolder, signal) {
   let id = selectedFolder;
   if (!id) {
     const folders = await listFiles(
@@ -105,16 +105,15 @@ export async function newestBackup(token, selectedFolder, signal) {
     }
     id = folders[0].id;
   }
-  const query = "trashed = false and '" + id + "' in parents and (mimeType = 'application/x-sqlite3' or name contains '.wallet')";
+  const query = "trashed = false and '" + id + "' in parents and mimeType != 'application/vnd.google-apps.folder'";
   const files = await listFiles(query, "id,name,modifiedTime,size", token, signal);
-  const newest = files.filter(file => /\.wallet$/i.test(file.name)).sort(compareSnapshots)[0];
-  if (!newest) throw new Error("В папке Google Drive нет файлов .wallet.");
-  if (+newest.size > maxBackupBytes) throw new Error("Свежий бэкап больше 32 МБ.");
-  return newest;
+  const backups = files.filter(file => /\.wallet$/i.test(file.name)).sort(compareSnapshots);
+  if (!backups.length) throw new Error("В папке Google Drive нет файлов .wallet.");
+  return backups;
 }
 
 export async function downloadBackup(token, fileId, signal) {
   const response = await driveFetch("files/" + encodeURIComponent(fileId), {alt: "media"}, token, signal);
-  if (+response.headers.get("Content-Length") > maxBackupBytes) throw new Error("Свежий бэкап больше 32 МБ.");
+  if (+response.headers.get("Content-Length") > maxBackupBytes) throw new Error("Бэкап больше 32 МБ.");
   return response.arrayBuffer();
 }

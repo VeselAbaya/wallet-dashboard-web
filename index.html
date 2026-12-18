@@ -8,9 +8,9 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Личные финансы · Wallet</title>
-  <link rel="stylesheet" href="./app.css?v=accounts-picker">
+  <link rel="stylesheet" href="./app.css?v=backup-picker">
   <script defer src="./vendor/sql-wasm-browser.js"></script>
-  <script type="module" src="./app.js?v=accounts-picker"></script>
+  <script type="module" src="./app.js?v=backup-picker"></script>
 </head>
 <body>
   <header class="top">
@@ -29,17 +29,18 @@
       <div>
         <h1>Личные финансы</h1>
         <p id="as-of">Выбери источник данных</p>
+        <p id="backup-name" class="backup-name" hidden></p>
       </div>
+      <button class="button" type="button" id="backup-open" aria-haspopup="dialog" hidden>Выбрать бэкап</button>
     </section>
     <section id="empty" class="panel empty">
       <h2>Открыть бэкап Wallet</h2>
       <p>Подключи Google Drive, чтобы взять свежий снимок, или выбери файл .wallet на устройстве.</p>
       <div class="top-actions">
         <button class="button primary" type="button" id="empty-setup">Подключить Google Drive</button>
-        <button class="button" type="button" id="empty-file">Выбрать файл</button>
+        <button class="button" type="button" id="empty-file" aria-haspopup="dialog">Выбрать бэкап</button>
       </div>
     </section>
-    <input id="backup-file" type="file" accept=".wallet,application/x-sqlite3,application/octet-stream" hidden>
     <div id="dashboard" hidden>
       <section class="panel period-controls" aria-labelledby="period-title">
         <h2 id="period-title">Период отчёта</h2>
@@ -143,11 +144,33 @@
     </form>
   </dialog>
 
-  <dialog id="source-dialog">
+  <dialog id="backup-dialog" aria-labelledby="backup-title">
+    <div class="section-head">
+      <h2 id="backup-title">Выбрать бэкап Wallet</h2>
+      <button class="button plain" type="button" id="backup-close" aria-label="Закрыть">×</button>
+    </div>
+    <fieldset id="backup-actions" class="backup-actions">
+      <button class="button" type="button" id="backup-local">Выбрать .wallet с устройства</button>
+      <input id="backup-file" type="file" accept=".wallet,application/x-sqlite3,application/octet-stream" hidden>
+      <hr>
+      <h3>Google Drive</h3>
+      <p id="backup-drive-status" role="status" hidden></p>
+      <button class="button" type="button" id="backup-connect" hidden>Подключить Google Drive</button>
+      <button class="button" type="button" id="backup-retry" hidden>Загрузить список снова</button>
+      <form id="backup-drive-form" hidden>
+        <label for="backup-drive-file">Бэкап с Google Drive</label>
+        <select id="backup-drive-file" required></select>
+        <button class="button primary" type="submit">Открыть бэкап</button>
+      </form>
+    </fieldset>
+    <p id="backup-progress" role="status" hidden>Открываю бэкап…</p>
+    <p id="backup-error" role="alert" hidden></p>
+  </dialog>
+
+  <dialog id="source-dialog" aria-labelledby="source-title">
     <form id="source-form">
-      <div class="section-head"><h2>Источник данных</h2><button class="button plain" id="source-close" type="button" aria-label="Закрыть">×</button></div>
+      <div class="section-head"><h2 id="source-title">Источник данных</h2><button class="button plain" id="source-close" type="button" aria-label="Закрыть">×</button></div>
       <p id="source-summary"></p>
-      <button class="button" type="button" id="dialog-file">Выбрать файл .wallet</button>
       <hr>
       <h3>Google Drive</h3>
       <p>OAuth-клиент настроен. Подключи Google Drive, чтобы открывать самый свежий файл в папке Wallet-Backups.</p>
